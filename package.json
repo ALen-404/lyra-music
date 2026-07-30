@@ -1,0 +1,11 @@
+{
+  "name": "lyra",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @lyra/web dev",
+    "build": "pnpm --filter @lyra/web build",
+    "lint": "pnpm --filter @lyra/web lint",
+    "api": "cd apps/api && go run ./cmd/lyra-api"
+  },
+  "packageManager": "pnpm@10.19.0"
+}

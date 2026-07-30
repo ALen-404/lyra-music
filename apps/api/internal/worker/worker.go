@@ -1,0 +1,204 @@
+// Package worker drains the generation queue.
+//
+// The queue is the generations table itself, claimed with FOR UPDATE SKIP
+// LOCKED. That is enough for one job type, adds no infrastructure, and any
+// contributor can read the whole thing in one sitting. If Lyra ever grows
+// several job types with different retry policies, this is the piece to swap
+// for a real queue library.
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/lyra-music/lyra/apps/api/internal/provider"
+	"github.com/lyra-music/lyra/apps/api/internal/storage"
+	"github.com/lyra-music/lyra/apps/api/internal/store"
+)
+
+const (
+	// How long to wait before polling again when the queue came back empty.
+	idleDelay = 2 * time.Second
+	// A claimed generation older than this is assumed orphaned by a dead worker.
+	lease = 15 * time.Minute
+	// Floor between two progress writes, so a chatty provider cannot turn into
+	// a write storm on the notify channel.
+	progressInterval = 900 * time.Millisecond
+)
+
+type Worker struct {
+	Store       *store.Store
+	Storage     *storage.Storage
+	Registry    *provider.Registry
+	Log         *slog.Logger
+	Concurrency int
+	MaxAttempts int
+}
+
+// Run blocks until ctx is canceled, draining the queue with Concurrency
+// goroutines plus one reaper.
+func (w *Worker) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		w.reap(ctx)
+	}()
+
+	for i := 0; i < w.Concurrency; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			w.loop(ctx, n)
+		}(i)
+	}
+
+	w.Log.Info("worker started", "concurrency", w.Concurrency)
+	wg.Wait()
+	w.Log.Info("worker stopped")
+}
+
+func (w *Worker) loop(ctx context.Context, n int) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+
+		g, err := w.Store.ClaimGeneration(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				w.Log.Error("claim failed", "worker", n, "err", err)
+			}
+			if !sleep(ctx, idleDelay) {
+				return
+			}
+			continue
+		}
+		if g == nil {
+			if !sleep(ctx, idleDelay) {
+				return
+			}
+			continue
+		}
+
+		w.Log.Info("generation claimed",
+			"id", g.ID, "worker", n, "provider", g.Provider, "model", g.Model, "attempt", g.Attempt)
+		w.process(ctx, g)
+	}
+}
+
+func (w *Worker) process(ctx context.Context, g *store.Generation) {
+	started := time.Now()
+
+	p, err := w.Registry.Get(g.Provider)
+	if err != nil {
+		// A missing provider or missing API key will not fix itself on retry.
+		w.fail(ctx, g, err, false)
+		return
+	}
+
+	req := provider.Request{
+		Prompt:      g.Prompt,
+		Lyrics:      g.Lyrics,
+		Model:       g.Model,
+		DurationSec: durationFromParams(g.Params),
+	}
+
+	var lastWrite time.Time
+	onProgress := func(pr provider.Progress) {
+		if time.Since(lastWrite) < progressInterval {
+			return
+		}
+		lastWrite = time.Now()
+		if err := w.Store.SetProgress(ctx, g.ID, pr.Percent, pr.Message); err != nil {
+			w.Log.Warn("progress write failed", "id", g.ID, "err", err)
+		}
+	}
+
+	res, err := p.Generate(ctx, req, onProgress)
+	if err != nil {
+		// Shutdown is not the generation's fault: leave it running and let the
+		// reaper hand it to whoever comes back up.
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			w.Log.Info("generation interrupted by shutdown", "id", g.ID)
+			return
+		}
+		w.fail(ctx, g, err, !errors.Is(err, provider.ErrNotConfigured))
+		return
+	}
+	defer res.Audio.Close()
+
+	key := fmt.Sprintf("generations/%s.%s", g.ID, res.Ext)
+	// Size is unknown: providers stream the download without Content-Length.
+	if err := w.Storage.Put(ctx, key, res.Audio, -1, res.ContentType); err != nil {
+		w.fail(ctx, g, err, true)
+		return
+	}
+
+	if err := w.Store.SucceedGeneration(ctx, g.ID, key, res.DurationSec); err != nil {
+		w.Log.Error("could not mark generation succeeded", "id", g.ID, "err", err)
+		return
+	}
+	w.Log.Info("generation succeeded", "id", g.ID, "key", key, "took", time.Since(started))
+}
+
+func (w *Worker) fail(ctx context.Context, g *store.Generation, cause error, retry bool) {
+	willRetry := retry && g.Attempt < w.MaxAttempts
+	w.Log.Error("generation failed",
+		"id", g.ID, "err", cause, "attempt", g.Attempt, "willRetry", willRetry)
+
+	if err := w.Store.FailGeneration(ctx, g.ID, cause, retry, w.MaxAttempts); err != nil {
+		w.Log.Error("could not record failure", "id", g.ID, "err", err)
+	}
+}
+
+func (w *Worker) reap(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			n, err := w.Store.ReapStale(ctx, lease, w.MaxAttempts)
+			if err != nil {
+				w.Log.Error("reaper failed", "err", err)
+				continue
+			}
+			if n > 0 {
+				w.Log.Warn("recovered stale generations", "count", n)
+			}
+		}
+	}
+}
+
+// durationFromParams pulls the requested length back out of the params blob.
+// Anything missing or nonsensical falls back to a safe default rather than
+// asking a provider to generate zero seconds of audio.
+func durationFromParams(raw json.RawMessage) float64 {
+	var p struct {
+		DurationSec float64 `json:"durationSec"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.DurationSec <= 0 {
+		return 15
+	}
+	return p.DurationSec
+}
+
+// sleep waits for d, reporting false if ctx was canceled first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
