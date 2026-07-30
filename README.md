@@ -51,6 +51,15 @@ No Redis, no Python, no GPU.
 > bind, so the container gets silently shadowed and every S3 call fails with a
 > confusing IAM error.
 
+> [!WARNING]
+> **Do not expose this to the internet yet.** The default Compose file publishes
+> every service on all interfaces with no authentication, while the API holds an
+> API token that bills you per request. On a laptop behind NAT that is mostly
+> academic; on a VPS it is an open endpoint that spends your money. Bind the
+> published ports to `127.0.0.1:` first, and read [SECURITY.md](SECURITY.md) —
+> it explains the exposure, how to protect yourself in a minute, and what we are
+> doing about it.
+
 ## Architecture
 
 ```
@@ -129,7 +138,7 @@ Swap `"provider":"mock","model":"sine"` to exercise the pipeline without a key.
 
 Lyra is Apache-2.0. **The models it calls are not, and their terms differ sharply.**
 MusicGen's weights are CC-BY-NC (non-commercial). Stable Audio Open carries its own
-usage restrictions. ACE-Step is Apache-2.0. Whatever you generate is governed by the
+usage restrictions. ACE-Step is MIT. Whatever you generate is governed by the
 license of the model that generated it plus your provider's terms — verify both
 against the current upstream text before commercial use. Nothing here is legal advice.
 
@@ -137,18 +146,38 @@ Replicate model slugs and input schemas also drift. The built-in catalog in
 [`replicate.go`](apps/api/internal/provider/replicate.go) is a starting point; pin
 versions with `LYRA_REPLICATE_MODELS` when you care about reproducibility.
 
+## Documentation
+
+| | |
+| --- | --- |
+| [Architecture](docs/architecture.md) | How it fits together, the lifecycle of one generation, and a symptom-to-cause table |
+| [Decision records](docs/adr/) | Why it is built this way — Go over Python, Postgres as the queue, proxying audio, who we build for |
+| [Writing a provider](docs/providers.md) | The extension point: four methods and a worked example |
+| [Roadmap](docs/roadmap.md) | What is next, **what we cut and on what evidence**, and the open questions |
+| [Security](SECURITY.md) | Threat model, and a known weakness in the default configuration |
+| [Contributing](CONTRIBUTING.md) | Setup, checks, conventions |
+
 ## Roadmap
 
-| | Scope |
-| --- | --- |
-| **v0.1** | Provider abstraction, Replicate, single-track generate/play/download, one-command self-host |
-| **v0.2** | Multi-track timeline: drag, trim, per-track mixing, `OfflineAudioContext` bounce to WAV. The `projects`/`tracks`/`clips` tables are already in the schema and wait on this. |
-| **v0.3** | Continuation and section inpainting; optional local ACE-Step sidecar |
+The short version: v0.2 finishes the *record* of a generation rather than adding
+surface. Lyra sits at the only layer that knows the full recipe, which take came
+from which, and what the run actually cost — and that is exactly what the rest of
+the field discards. ACE-Step's API already returns the seed it used, the prompt
+its planner rewrote, and the tempo and key it detected, on every call. No
+frontend in the ecosystem stores any of it.
+
+The full plan, the cut list with reasoning, and the unresolved questions are in
+[docs/roadmap.md](docs/roadmap.md). The cut list is the more useful half.
 
 ## Contributing
 
-Issues and PRs welcome. Go code should pass `go vet ./...`; web code should pass
-`pnpm typecheck`.
+Adding a model backend is the best-isolated contribution: implement four methods,
+register the type, and the queue, progress stream, storage, and UI pick it up
+unchanged. See [docs/providers.md](docs/providers.md), then
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+You do not need an API key to develop — the bundled offline provider makes the
+whole pipeline work for free.
 
 ## License
 
