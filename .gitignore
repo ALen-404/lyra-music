@@ -1,0 +1,17 @@
+node_modules/
+.next/
+out/
+dist/
+*.log
+
+.env
+.env.local
+.env.*.local
+
+apps/api/bin/
+apps/api/lyra-api
+
+.DS_Store
+.idea/
+.vscode/
+*.tsbuildinfo
