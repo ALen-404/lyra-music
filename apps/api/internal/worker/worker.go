@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lyra-music/lyra/apps/api/internal/provider"
-	"github.com/lyra-music/lyra/apps/api/internal/storage"
-	"github.com/lyra-music/lyra/apps/api/internal/store"
+	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
+	"github.com/ALen-404/lyra-music/apps/api/internal/storage"
+	"github.com/ALen-404/lyra-music/apps/api/internal/store"
 )
 
 const (

@@ -1,4 +1,4 @@
-module github.com/lyra-music/lyra/apps/api
+module github.com/ALen-404/lyra-music/apps/api
 
 go 1.26.1
 

@@ -14,10 +14,10 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 
-	"github.com/lyra-music/lyra/apps/api/internal/events"
-	"github.com/lyra-music/lyra/apps/api/internal/provider"
-	"github.com/lyra-music/lyra/apps/api/internal/storage"
-	"github.com/lyra-music/lyra/apps/api/internal/store"
+	"github.com/ALen-404/lyra-music/apps/api/internal/events"
+	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
+	"github.com/ALen-404/lyra-music/apps/api/internal/storage"
+	"github.com/ALen-404/lyra-music/apps/api/internal/store"
 )
 
 // maxDurationSec caps what any request may ask for, independent of model

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lyra-music/lyra/apps/api/internal/provider"
+	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
 )
 
 // Role selects what a process runs. A single-container self-host uses "all";

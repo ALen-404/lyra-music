@@ -6,6 +6,10 @@ Lyra is not another model. It is the **workstation and orchestration layer** aro
 whatever model you want to use — hosted APIs today, local inference later — with a
 clean REST API, real job handling, and your audio in your own bucket.
 
+> The repository is `lyra-music` to keep it distinct from
+> [google/lyra](https://github.com/google/lyra), an unrelated speech codec. The
+> project itself is just **Lyra**.
+
 > **Status: v0.1.** Prompt → generate → waveform playback → download → history.
 > The multi-track timeline that makes this a workstation lands in v0.2; the data
 > model for it is already in the schema. See [Roadmap](#roadmap).

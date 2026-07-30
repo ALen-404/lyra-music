@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lyra-music/lyra/apps/api/internal/events"
+	"github.com/ALen-404/lyra-music/apps/api/internal/events"
 )
 
 // heartbeat keeps proxies from closing an idle stream. Generations can run for

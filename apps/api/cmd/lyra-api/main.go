@@ -15,13 +15,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lyra-music/lyra/apps/api/internal/config"
-	"github.com/lyra-music/lyra/apps/api/internal/events"
-	"github.com/lyra-music/lyra/apps/api/internal/httpapi"
-	"github.com/lyra-music/lyra/apps/api/internal/provider"
-	"github.com/lyra-music/lyra/apps/api/internal/storage"
-	"github.com/lyra-music/lyra/apps/api/internal/store"
-	"github.com/lyra-music/lyra/apps/api/internal/worker"
+	"github.com/ALen-404/lyra-music/apps/api/internal/config"
+	"github.com/ALen-404/lyra-music/apps/api/internal/events"
+	"github.com/ALen-404/lyra-music/apps/api/internal/httpapi"
+	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
+	"github.com/ALen-404/lyra-music/apps/api/internal/storage"
+	"github.com/ALen-404/lyra-music/apps/api/internal/store"
+	"github.com/ALen-404/lyra-music/apps/api/internal/worker"
 )
 
 func main() {
