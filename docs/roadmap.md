@@ -47,12 +47,21 @@ byte-identical audio: the plumbing is verifiable without spending anything.
 and because it was the only item that got more expensive by waiting — takes
 generated before it landed can never be reconstructed.*
 
-**2. The take record and two honest verbs.** Add `seed`, `parent_id`,
-`batch_id`, and `meta` to `generations`. Group takes by batch under the prompt
-that produced them. Give each take exactly two buttons: **Roll again** (same
-recipe, new seed) and **Start from this** (loads the full recipe back into the
-form so one field can be changed). A collapsed *Recipe* disclosure lists the
-stored fields with a copy button.
+**2. The take record and two honest verbs.** ✅ **Done.**
+
+`POST /api/generations` takes a `count` and returns an array — always an array,
+even for one take, because a caller that handles a batch handles a single take
+for free and the reverse is where clients grow special cases. A batch is
+inserted in one transaction so it is never half-queued, and each take gets its
+own seed; an explicitly requested seed applies to the first take only, since
+otherwise every take in the batch would be identical.
+
+The history groups takes by batch under the prompt that produced them. Each take
+carries its seed, a re-roll marker when it has a parent, and two buttons:
+**Roll again** (same recipe, new seed, `parent_id` set) and **Start from this**
+(loads the full recipe back into the form so one field can be changed). A
+collapsed *Recipe* disclosure lists the stored fields alongside what the provider
+reported, with a copy button.
 
 Multiple takes are multiple queued rows sharing a `batch_id`, not one job
 returning several files — Replicate has no batch parameter, and our download

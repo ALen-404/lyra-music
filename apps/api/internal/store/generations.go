@@ -122,6 +122,63 @@ func (s *Store) CreateGeneration(ctx context.Context, in NewGeneration) (*Genera
 		*seed, in.ParentID, in.BatchID))
 }
 
+// CreateBatch queues count takes of the same recipe. They share a batch_id and
+// differ only by seed, which is what makes them comparable.
+//
+// Several takes are several rows rather than one job returning several files:
+// Replicate has no batch parameter, and a provider Result carries one stream.
+// Inserted in one transaction so a batch is never half-queued.
+func (s *Store) CreateBatch(ctx context.Context, in NewGeneration, count int) ([]*Generation, error) {
+	if count < 1 {
+		count = 1
+	}
+
+	params := in.Params
+	if params == nil {
+		params = map[string]any{}
+	}
+	params["durationSec"] = in.DurationSec
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+
+	batchID := uuid.New()
+
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	out := make([]*Generation, 0, count)
+	for i := 0; i < count; i++ {
+		// Only an explicitly requested seed is reused, and only for the first
+		// take — otherwise every take in the batch would be identical.
+		seed := MintSeed()
+		if in.Seed != nil && i == 0 {
+			seed = *in.Seed
+		}
+
+		g, err := scanGeneration(tx.QueryRow(ctx, `
+			insert into generations
+				(project_id, prompt, lyrics, provider, model, params, seed, parent_id, batch_id)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			returning `+generationCols,
+			in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw,
+			seed, in.ParentID, batchID))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (s *Store) GetGeneration(ctx context.Context, id uuid.UUID) (*Generation, error) {
 	return scanGeneration(s.Pool.QueryRow(ctx,
 		`select `+generationCols+` from generations where id = $1`, id))
