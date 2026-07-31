@@ -75,6 +75,47 @@ export interface Model {
   description: string;
   maxSec: number;
   supportsLyrics: boolean;
+  /** Expected cost of one run. Absent means unknown — never render it as 0. */
+  costPerRunUsd?: number;
+}
+
+export interface Preset {
+  id: string;
+  label: string;
+  description: string;
+  prompt: string;
+  lyrics?: string;
+  durationSec: number;
+  default?: boolean;
+  params?: Record<string, unknown>;
+}
+
+export interface Usage {
+  since: string;
+  takes: number;
+  failedTakes: number;
+  estimatedUsd: number;
+  /** Runs with no known price; without this the total reads as complete. */
+  unpricedTakes: number;
+}
+
+export const getPresets = () => request<Preset[]>("/api/presets");
+export const getUsage = () => request<Usage>("/api/usage");
+
+/**
+ * Roughly how long these lyrics take to sing.
+ *
+ * A deliberately crude heuristic — about three and a half seconds per sung
+ * line, ignoring [section] tags — because the point is catching "your lyrics
+ * are twice your duration", not predicting a performance. Being visibly
+ * approximate is better than a precise-looking number that is also wrong.
+ */
+export function estimateLyricsSeconds(lyrics: string): number {
+  const lines = lyrics
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !/^\[.*\]$/.test(l));
+  return lines.length * 3.5;
 }
 
 export interface CatalogEntry {

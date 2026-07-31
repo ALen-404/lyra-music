@@ -1,0 +1,7 @@
+{
+  "id": "cinematic",
+  "label": "Cinematic build",
+  "description": "Strings and low percussion that grow. For video beds.",
+  "prompt": "cinematic orchestral, sustained strings, low taiko percussion, slow rising tension, wide reverb, 90 bpm, hopeful and vast",
+  "durationSec": 45
+}

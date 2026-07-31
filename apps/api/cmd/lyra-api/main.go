@@ -18,6 +18,7 @@ import (
 	"github.com/ALen-404/lyra-music/apps/api/internal/config"
 	"github.com/ALen-404/lyra-music/apps/api/internal/events"
 	"github.com/ALen-404/lyra-music/apps/api/internal/httpapi"
+	"github.com/ALen-404/lyra-music/apps/api/internal/presets"
 	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
 	"github.com/ALen-404/lyra-music/apps/api/internal/storage"
 	"github.com/ALen-404/lyra-music/apps/api/internal/store"
@@ -100,9 +101,18 @@ func run(log *slog.Logger) error {
 		hub.Listen(ctx, st.Pool, log)
 	}()
 
+	// A malformed preset is reported and skipped, never fatal: one bad
+	// contribution must not stop the API from booting.
+	starters, problems := presets.Load(cfg.PresetsDir)
+	for _, p := range problems {
+		log.Warn("skipping preset", "err", p)
+	}
+	log.Info("presets loaded", "count", len(starters), "dir", cfg.PresetsDir)
+
 	api := &httpapi.API{
 		Store: st, Storage: blobs, Registry: registry, Hub: hub,
 		Log: log, Origins: cfg.CORSOrigins, AccessPassword: cfg.AccessPassword,
+		Presets: starters,
 	}
 	if cfg.AccessPassword == "" && cfg.Loopback() {
 		log.Info("no access password set; listening on loopback only")

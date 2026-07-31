@@ -23,6 +23,10 @@ type Mock struct {
 
 func NewMock() *Mock { return &Mock{Speed: 1} }
 
+// free is addressable so Model.CostPerRunUSD can point at it. The mock runs
+// locally, so zero here is a fact rather than a missing value.
+var free = 0.0
+
 func (m *Mock) Name() string     { return "mock" }
 func (m *Mock) Configured() bool { return true }
 
@@ -34,6 +38,7 @@ func (m *Mock) Models() []Model {
 			"no cost — for trying the app out and for tests.",
 		MaxSec:         60,
 		SupportsLyrics: false,
+		CostPerRunUSD:  &free,
 	}}
 }
 

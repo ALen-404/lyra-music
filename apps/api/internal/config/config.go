@@ -51,6 +51,9 @@ type Config struct {
 	Storage StorageKind
 	DataDir string
 
+	// PresetsDir holds the starting points loaded at runtime. Missing is fine.
+	PresetsDir string
+
 	S3Endpoint  string
 	S3Bucket    string
 	S3AccessKey string
@@ -73,6 +76,7 @@ func Load() (*Config, error) {
 		AccessPassword:    env("LYRA_ACCESS_PASSWORD", ""),
 		Storage:           StorageKind(env("LYRA_STORAGE", string(StorageFS))),
 		DataDir:           env("LYRA_DATA_DIR", "./data/audio"),
+		PresetsDir:        env("LYRA_PRESETS_DIR", "./presets"),
 		S3Endpoint:        env("S3_ENDPOINT", ""),
 		S3Bucket:          env("S3_BUCKET", "lyra"),
 		S3AccessKey:       env("S3_ACCESS_KEY", ""),

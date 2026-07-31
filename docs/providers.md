@@ -168,6 +168,29 @@ megabytes. Use a timeout for control-plane calls and none for the byte stream.
 If the backend can enumerate its models, use that and keep the static list as a
 fallback.
 
+## Optional capabilities
+
+Two interfaces a provider may implement. Both are optional and checked by type
+assertion, so not implementing one is different from failing it:
+
+```go
+// Checked by GET /api/providers/{name}/check, so a bad key surfaces
+// immediately instead of as a failed generation a minute later.
+type Validator interface {
+	Validate(ctx context.Context) error
+}
+```
+
+Set `Model.CostPerRunUSD` when a published price exists. Leave it nil when it
+does not — the UI says "cost unknown" rather than showing a nil as zero, and a
+wrong number is worse than an absent one. Zero means genuinely free, as the
+offline provider is.
+
+Errors should be `*provider.APIError`, which carries the status, the provider's
+own code, the phase, and the untruncated upstream body. `provider.Hint` turns
+that into one actionable sentence; add a case there when a provider has codes
+worth naming.
+
 ## Testing without spending money
 
 `internal/provider/mock.go` synthesises a chord locally: no key, no network, no

@@ -58,6 +58,12 @@ type Model struct {
 	Description    string  `json:"description"`
 	MaxSec         float64 `json:"maxSec"`
 	SupportsLyrics bool    `json:"supportsLyrics"`
+
+	// CostPerRunUSD is what one generation is expected to cost the operator.
+	// Nil when unknown, which is the common case: provider pricing lives on a
+	// web page, not in an API. A nil must never be shown as zero — "we do not
+	// know" and "it is free" are different claims.
+	CostPerRunUSD *float64 `json:"costPerRunUsd,omitempty"`
 }
 
 // Validator is implemented by providers that can check their own credentials

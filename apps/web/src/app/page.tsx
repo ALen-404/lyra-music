@@ -3,13 +3,18 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   createGeneration,
+  estimateLyricsSeconds,
   getCatalog,
+  getPresets,
+  getUsage,
   groupIntoBatches,
   listGenerations,
   UnauthorizedError,
   type CatalogEntry,
   type Generation,
+  type Preset,
   type Recipe,
+  type Usage,
 } from "@/lib/api";
 import { BatchGroup } from "@/components/BatchGroup";
 import { PasswordGate } from "@/components/PasswordGate";
@@ -27,6 +32,8 @@ export default function Home() {
   const [selected, setSelected] = useState("");
   const [duration, setDuration] = useState(15);
   const [count, setCount] = useState(2);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [usage, setUsage] = useState<Usage | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -35,13 +42,23 @@ export default function Home() {
   useEffect(() => {
     void (async () => {
       try {
-        const [entries, past] = await Promise.all([
+        const [entries, past, starters, spend] = await Promise.all([
           getCatalog(),
           listGenerations(60),
+          getPresets(),
+          getUsage(),
         ]);
         setCatalog(entries);
         setHistory(past);
+        setPresets(starters);
+        setUsage(spend);
         setLocked(false);
+
+        // The default preset loads silently, so the first screen is already
+        // filled in and immediately generatable. Nobody should have to learn
+        // the word "preset" to hear a note.
+        const initial = starters.find((p) => p.default) ?? starters[0];
+        if (initial) applyPreset(initial);
         const first = entries[0];
         if (first?.models[0]) {
           setSelected(`${first.provider}:${first.models[0].id}`);
@@ -74,12 +91,39 @@ export default function Home() {
 
   const batches = useMemo(() => groupIntoBatches(history), [history]);
 
+  // Said before the click, not discovered after. A price we do not know is
+  // reported as unknown rather than guessed at or shown as free.
+  const estimateLine = useMemo(() => {
+    const takes = `${count} take${count > 1 ? "s" : ""}`;
+    if (!model) return takes;
+
+    const unit = model.costPerRunUsd;
+    if (unit === undefined) {
+      return `${takes} · cost unknown for this model`;
+    }
+    if (unit === 0) {
+      return `${takes} · runs locally, costs nothing`;
+    }
+    return `${takes} · about $${(unit * count).toFixed(3)} on ${model.provider}, billed to your own key`;
+  }, [count, model]);
+
+  // Lyrics that outrun the take get truncated by the model, which is much
+  // easier to explain here than after the fact.
+  const lyricsWarning = useMemo(() => {
+    if (!model?.supportsLyrics || !lyrics.trim()) return null;
+    const needed = estimateLyricsSeconds(lyrics);
+    if (needed <= duration * 1.15) return null;
+    return `These lyrics run roughly ${Math.round(needed)}s. At ${duration}s the model will drop lines — trim them, or raise the length.`;
+  }, [lyrics, duration, model]);
+
   async function queue(input: Parameters<typeof createGeneration>[0]) {
     setSubmitting(true);
     setSubmitError(null);
     try {
       const takes = await createGeneration(input);
       setHistory((prev) => [...takes, ...prev]);
+      // Spend changes the moment something is queued, not when it finishes.
+      void getUsage().then(setUsage).catch(() => {});
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         setLocked(true);
@@ -120,6 +164,12 @@ export default function Home() {
       parentId: from.id,
       count: 1,
     });
+  }
+
+  function applyPreset(p: Preset) {
+    setPrompt(p.prompt);
+    setLyrics(p.lyrics ?? "");
+    setDuration(p.durationSec);
   }
 
   /** Load a take's recipe back into the form so one field can be changed. */
@@ -182,6 +232,29 @@ export default function Home() {
         onSubmit={submit}
         className="space-y-4 rounded-2xl border border-ink-800 bg-ink-900/60 p-5 backdrop-blur"
       >
+        {presets.length > 0 && (
+          <Field label="Start from" hint="Swaps the prompt below. Edit it freely.">
+            <div className="flex flex-wrap gap-2">
+              {presets.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPreset(p)}
+                  title={p.description}
+                  aria-pressed={prompt === p.prompt}
+                  className={`rounded-lg border px-3 py-1.5 text-xs transition ${
+                    prompt === p.prompt
+                      ? "border-lyra-500 bg-lyra-500/15 text-lyra-300"
+                      : "border-ink-700 bg-ink-950/70 text-ink-400 hover:border-ink-400"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </Field>
+        )}
+
         <Field label="Prompt" hint="Describe the style, instruments, and mood.">
           <textarea
             value={prompt}
@@ -264,7 +337,15 @@ export default function Home() {
           </div>
         </Field>
 
+        {lyricsWarning && (
+          <p className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-300">
+            {lyricsWarning}
+          </p>
+        )}
+
         {submitError && <Banner tone="error">{submitError}</Banner>}
+
+        <p className="text-xs text-ink-700">{estimateLine}</p>
 
         <button
           type="submit"
@@ -276,6 +357,17 @@ export default function Home() {
             : `Generate ${count > 1 ? `${count} takes` : ""}`}
         </button>
       </form>
+
+      {usage && usage.takes > 0 && (
+        <p className="mt-4 text-xs text-ink-700">
+          This month: {usage.takes} take{usage.takes === 1 ? "" : "s"}
+          {usage.failedTakes > 0 && `, ${usage.failedTakes} failed`}
+          {usage.estimatedUsd > 0 &&
+            ` · about $${usage.estimatedUsd.toFixed(2)} estimated`}
+          {usage.unpricedTakes > 0 &&
+            ` (${usage.unpricedTakes} with no known price)`}
+        </p>
+      )}
 
       <section className="mt-10">
         <h2 className="mb-4 text-sm font-medium tracking-wide text-ink-400 uppercase">

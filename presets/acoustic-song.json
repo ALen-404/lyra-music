@@ -1,0 +1,8 @@
+{
+  "id": "acoustic-song",
+  "label": "Acoustic song",
+  "description": "Guitar, voice, and room. Starter lyrics included.",
+  "prompt": "acoustic singer-songwriter, fingerpicked steel string guitar, close intimate male vocal, light room reverb, brushed snare, 96 bpm, warm and honest",
+  "lyrics": "[verse]\nMorning came in sideways through the blinds\nI counted every reason to stay put\n\n[chorus]\nBut the road keeps asking\nAnd I keep saying yes\n\n[verse]\nEvery town looks softer in the rain\nEvery goodbye sounds the same by now\n\n[chorus]\nBut the road keeps asking\nAnd I keep saying yes\n\n[outro]\nAnd I keep saying yes",
+  "durationSec": 90
+}

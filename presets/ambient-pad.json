@@ -1,0 +1,7 @@
+{
+  "id": "ambient-pad",
+  "label": "Ambient pad",
+  "description": "No drums, no melody. Something to put underneath talking.",
+  "prompt": "ambient pad, slow analog filter swell, tape saturation, distant choir texture, no percussion, no melody, 60 bpm, calm and spacious",
+  "durationSec": 60
+}
