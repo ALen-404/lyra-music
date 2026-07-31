@@ -39,15 +39,25 @@ type Result struct {
 	ContentType string
 	Ext         string
 	DurationSec float64
+
+	// Meta is what the backend says it actually did, as opposed to what it was
+	// asked to do: the seed it really used, a prompt its planner rewrote, the
+	// tempo and key it detected, which model version ran. Shapes differ per
+	// provider, so this is free-form and persisted verbatim.
+	//
+	// It exists because a provider that volunteers this information previously
+	// had nowhere to put it, and Lyra sits at the only layer that could have
+	// written it down.
+	Meta map[string]any
 }
 
 // Model is one generation model exposed by a provider.
 type Model struct {
-	ID          string  `json:"id"`
-	Label       string  `json:"label"`
-	Description string  `json:"description"`
-	MaxSec      float64 `json:"maxSec"`
-	SupportsLyrics bool `json:"supportsLyrics"`
+	ID             string  `json:"id"`
+	Label          string  `json:"label"`
+	Description    string  `json:"description"`
+	MaxSec         float64 `json:"maxSec"`
+	SupportsLyrics bool    `json:"supportsLyrics"`
 }
 
 // Provider is a source of generated audio.

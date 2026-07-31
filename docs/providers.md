@@ -177,13 +177,30 @@ end to end, in tests and in a first run.
 Use it as the reference for the contract — it is the shortest complete
 implementation in the tree.
 
-## Known gaps
+## Reporting what you actually did
 
-Two defects in the current plumbing affect anything you write. Both are the
-first items on [the roadmap](roadmap.md):
+`Result.Meta` is a free-form map persisted verbatim on the generation row. Put
+in it anything the backend reveals about the run that the request did not
+already say:
 
-- The worker never populates `Request.Seed` or `Request.Extra`. Your provider
-  will receive them empty no matter what the caller asked for.
-- `Result` cannot carry back what the backend actually did — the seed it chose,
-  the prompt it rewrote, the tempo it detected. A `Meta map[string]any` field is
-  planned. Until it lands, that information is discarded.
+```go
+res.Meta = map[string]any{
+	"provider":     "acestep",
+	"seedUsed":     state.SeedValue,      // if the backend reports its own
+	"resolvedPrompt": state.Prompt,       // if a planner rewrote it
+	"detectedBPM":  state.Metas.BPM,      // if it analysed the output
+	"modelVersion": state.DiTModel,
+}
+```
+
+This is not decoration. Lyra sits at the only layer that sees the complete
+picture of a run, and this map is where that picture is kept — it is the point
+of the product. ACE-Step's `/query_result`, for instance, returns the seed it
+used, the prompt its planner rewrote, and detected tempo, key, and time
+signature on **every** call, and no other frontend in that ecosystem stores any
+of it.
+
+`Request.Seed` is always populated: Lyra mints one at insert time and persists
+it before dispatch, so it is known even when the backend will not tell you which
+seed it used. Send it if your API accepts one. If the API's seed field is a list
+or has a different name, map it in `buildInput` rather than ignoring it.

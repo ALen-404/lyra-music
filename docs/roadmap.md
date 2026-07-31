@@ -24,16 +24,28 @@ So v0.2 is not new surface. It is finishing the record we already almost write.
 
 ## v0.2, in build order
 
-**1. Fix the provider contract.** Actually send the seed — Lyra mints one per
-take and persists it *before* dispatch. Populate `Request.Extra` from the
-`params` blob that is already stored and currently ignored. Add `Meta` to
-`Result` so a backend can report what it actually did. Fix
-`Replicate.download()`, which takes `v[len(v)-1]` and silently discards every
-output URL but the last.
+**1. Fix the provider contract.** ✅ **Done.**
 
-*First, because every other item reads or writes the record it creates, and
-because it is the only item that gets more expensive by waiting: takes generated
-before it lands can never be reconstructed.*
+Lyra now mints a seed per take and persists it with the row before dispatch, so
+a take is reproducible even though Replicate never reports the seed it used, and
+a retry re-runs the same recipe instead of quietly becoming a different take.
+`Request.Extra` is populated from the `params` blob, which was previously stored
+and then ignored — the escape hatch the code documented now exists. `Result.Meta`
+carries back what a backend says it actually did, persisted verbatim into a new
+`meta` column. `Replicate.download()` takes the first output rather than the
+last and records the ones it did not use, instead of silently discarding them.
+
+Migration `0002_take_record.sql` adds `seed`, `parent_id`, `batch_id`, and
+`meta` together — the lineage columns ship with the seed column so item 2 does
+not need a second migration.
+
+`POST /api/generations` accepts `seed`, `parentId`, and `params`. The offline
+mock provider now derives its output from the seed, so the same seed renders
+byte-identical audio: the plumbing is verifiable without spending anything.
+
+*It went first because every other item reads or writes the record it creates,
+and because it was the only item that got more expensive by waiting — takes
+generated before it landed can never be reconstructed.*
 
 **2. The take record and two honest verbs.** Add `seed`, `parent_id`,
 `batch_id`, and `meta` to `generations`. Group takes by batch under the prompt

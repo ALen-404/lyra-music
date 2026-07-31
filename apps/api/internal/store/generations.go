@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,19 +38,29 @@ type Generation struct {
 	AudioKey    *string         `json:"audioKey,omitempty"`
 	DurationSec *float64        `json:"durationSec,omitempty"`
 	Attempt     int             `json:"attempt"`
-	CreatedAt   time.Time       `json:"createdAt"`
-	UpdatedAt   time.Time       `json:"updatedAt"`
+	// Seed is minted by Lyra before dispatch, so it is known even when the
+	// backend does not report the seed it used.
+	Seed *int64 `json:"seed,omitempty"`
+	// ParentID is the take this one was rolled from; BatchID groups takes that
+	// were requested together.
+	ParentID *uuid.UUID `json:"parentId,omitempty"`
+	BatchID  *uuid.UUID `json:"batchId,omitempty"`
+	// Meta is whatever the provider reported about what it actually did.
+	Meta      json.RawMessage `json:"meta"`
+	CreatedAt time.Time       `json:"createdAt"`
+	UpdatedAt time.Time       `json:"updatedAt"`
 }
 
 const generationCols = `id, project_id, prompt, lyrics, provider, model, params,
 	status, progress, message, error, audio_key, duration_sec, attempt,
-	created_at, updated_at`
+	seed, parent_id, batch_id, meta, created_at, updated_at`
 
 func scanGeneration(row pgx.Row) (*Generation, error) {
 	var g Generation
 	err := row.Scan(&g.ID, &g.ProjectID, &g.Prompt, &g.Lyrics, &g.Provider, &g.Model,
 		&g.Params, &g.Status, &g.Progress, &g.Message, &g.Error, &g.AudioKey,
-		&g.DurationSec, &g.Attempt, &g.CreatedAt, &g.UpdatedAt)
+		&g.DurationSec, &g.Attempt, &g.Seed, &g.ParentID, &g.BatchID, &g.Meta,
+		&g.CreatedAt, &g.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -67,7 +78,20 @@ type NewGeneration struct {
 	Model       string
 	DurationSec float64
 	Params      map[string]any
+	// Seed may be nil, in which case one is minted. A caller supplies it to
+	// re-run a recipe; retries of an existing row keep the seed already stored.
+	Seed     *int64
+	ParentID *uuid.UUID
+	BatchID  *uuid.UUID
 }
+
+// MintSeed returns a fresh seed for a generation.
+//
+// The range is deliberately [0, 2^31) rather than the full int64 the column
+// holds: provider seed fields are commonly 32-bit, and a value they silently
+// reject or truncate is worse than a smaller space. 2^31 is far more than
+// enough to make collisions irrelevant here.
+func MintSeed() int64 { return rand.Int64N(1 << 31) }
 
 func (s *Store) CreateGeneration(ctx context.Context, in NewGeneration) (*Generation, error) {
 	params := in.Params
@@ -81,11 +105,21 @@ func (s *Store) CreateGeneration(ctx context.Context, in NewGeneration) (*Genera
 		return nil, err
 	}
 
+	// The seed is persisted with the row, before any worker sees it, so a take
+	// is reproducible even if the process dies between insert and dispatch.
+	seed := in.Seed
+	if seed == nil {
+		minted := MintSeed()
+		seed = &minted
+	}
+
 	return scanGeneration(s.Pool.QueryRow(ctx, `
-		insert into generations (project_id, prompt, lyrics, provider, model, params)
-		values ($1, $2, $3, $4, $5, $6)
+		insert into generations
+			(project_id, prompt, lyrics, provider, model, params, seed, parent_id, batch_id)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		returning `+generationCols,
-		in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw))
+		in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw,
+		*seed, in.ParentID, in.BatchID))
 }
 
 func (s *Store) GetGeneration(ctx context.Context, id uuid.UUID) (*Generation, error) {
@@ -165,12 +199,25 @@ func (s *Store) SetProgress(ctx context.Context, id uuid.UUID, pct float64, msg 
 	return err
 }
 
-func (s *Store) SucceedGeneration(ctx context.Context, id uuid.UUID, audioKey string, durationSec float64) error {
-	_, err := s.Pool.Exec(ctx, `
+// SucceedGeneration records the finished audio and whatever the provider
+// reported about the run. meta may be nil.
+func (s *Store) SucceedGeneration(ctx context.Context, id uuid.UUID, audioKey string, durationSec float64, meta map[string]any) error {
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		// Losing the audio because the provider returned unserialisable metadata
+		// would be a poor trade; record the problem and keep the take.
+		raw = []byte(`{}`)
+	}
+
+	_, err = s.Pool.Exec(ctx, `
 		update generations
 		set status = $2, progress = 100, message = 'done', error = null,
-		    audio_key = $3, duration_sec = $4, locked_at = null, updated_at = now()
-		where id = $1`, id, StatusSucceeded, audioKey, durationSec)
+		    audio_key = $3, duration_sec = $4, meta = $5,
+		    locked_at = null, updated_at = now()
+		where id = $1`, id, StatusSucceeded, audioKey, durationSec, raw)
 	return err
 }
 

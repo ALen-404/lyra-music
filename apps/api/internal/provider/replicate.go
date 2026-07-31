@@ -27,11 +27,11 @@ type Replicate struct {
 // ReplicateModel binds one Lyra model ID to a Replicate model and describes how
 // to translate a Request into that model's input schema.
 type ReplicateModel struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Desc   string `json:"description"`
-	Slug   string `json:"slug"`    // "owner/name"
-	Ver    string `json:"version"` // optional pinned version hash
+	ID     string  `json:"id"`
+	Label  string  `json:"label"`
+	Desc   string  `json:"description"`
+	Slug   string  `json:"slug"`    // "owner/name"
+	Ver    string  `json:"version"` // optional pinned version hash
 	MaxSec float64 `json:"maxSec"`
 	// Mapper selects the input-schema translation. See buildInput.
 	Mapper string `json:"mapper"` // "musicgen" | "acestep" | "generic"
@@ -183,7 +183,22 @@ func (r *Replicate) Generate(ctx context.Context, req Request, onProgress func(P
 		switch pred.Status {
 		case "succeeded":
 			onProgress(Progress{Percent: 92, Message: "downloading audio"})
-			return r.download(ctx, pred.Output, req.DurationSec)
+			res, err := r.download(ctx, pred.Output, req.DurationSec)
+			if err != nil {
+				return nil, err
+			}
+			// Provenance we can state with certainty. Replicate does not report
+			// the seed it used, which is exactly why Lyra mints one itself.
+			res.Meta["provider"] = "replicate"
+			res.Meta["predictionId"] = pred.ID
+			res.Meta["modelSlug"] = m.Slug
+			if m.Ver != "" {
+				res.Meta["modelVersion"] = m.Ver
+			}
+			if req.Seed != nil {
+				res.Meta["requestedSeed"] = *req.Seed
+			}
+			return res, nil
 		case "failed", "canceled":
 			return nil, fmt.Errorf("replicate prediction %s: %v", pred.Status, pred.Error)
 		}
@@ -250,9 +265,16 @@ func (r *Replicate) do(ctx context.Context, method, url string, body any) (*pred
 }
 
 // download resolves a prediction output to bytes. Output is a URL string for
-// single-file models and an array of URLs for models that return takes.
+// single-file models and an array of URLs for models that return several takes.
+//
+// Result carries one stream, so a multi-output model forces a choice. We take
+// the FIRST url — conventionally the primary take — and record the rest in Meta
+// rather than dropping them on the floor. This used to take the last element
+// and say nothing, which quietly discarded every other output.
 func (r *Replicate) download(ctx context.Context, output any, durationSec float64) (*Result, error) {
 	var url string
+	meta := map[string]any{}
+
 	switch v := output.(type) {
 	case string:
 		url = v
@@ -260,11 +282,22 @@ func (r *Replicate) download(ctx context.Context, output any, durationSec float6
 		if len(v) == 0 {
 			return nil, fmt.Errorf("replicate returned an empty output array")
 		}
-		s, ok := v[len(v)-1].(string)
-		if !ok {
-			return nil, fmt.Errorf("replicate output array did not contain a URL")
+		urls := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				urls = append(urls, s)
+			}
 		}
-		url = s
+		if len(urls) == 0 {
+			return nil, fmt.Errorf("replicate output array contained no URLs")
+		}
+		url = urls[0]
+		if len(urls) > 1 {
+			// Not an error, but the operator should be able to find out that the
+			// model offered more than we kept.
+			meta["outputCount"] = len(urls)
+			meta["unusedOutputs"] = urls[1:]
+		}
 	default:
 		return nil, fmt.Errorf("unexpected replicate output type %T", output)
 	}
@@ -292,5 +325,10 @@ func (r *Replicate) download(ctx context.Context, output any, durationSec float6
 		ct = "audio/" + ext
 	}
 
-	return &Result{Audio: resp.Body, ContentType: ct, Ext: ext, DurationSec: durationSec}, nil
+	meta["sourceUrl"] = url
+
+	return &Result{
+		Audio: resp.Body, ContentType: ct, Ext: ext,
+		DurationSec: durationSec, Meta: meta,
+	}, nil
 }

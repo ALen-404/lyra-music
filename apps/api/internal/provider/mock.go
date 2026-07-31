@@ -59,20 +59,73 @@ func (m *Mock) Generate(ctx context.Context, req Request, onProgress func(Progre
 		onProgress(Progress{Percent: float64(pct), Message: "synthesising"})
 	}
 
+	// The seed genuinely determines the output: the same seed renders
+	// byte-identical audio, a different one renders an audibly different chord.
+	// That makes the mock a real test of the seed plumbing rather than a stub
+	// that ignores it.
+	var seed int64
+	if req.Seed != nil {
+		seed = *req.Seed
+	}
+	root, quality := chordFromSeed(seed)
+	meta := buildMeta(seed, root, quality, req.Extra)
+
 	return &Result{
-		Audio:       io.NopCloser(bytes.NewReader(sineChordWAV(dur))),
+		Audio:       io.NopCloser(bytes.NewReader(sineChordWAV(dur, root, quality))),
 		ContentType: "audio/wav",
 		Ext:         "wav",
 		DurationSec: dur,
+		Meta:        meta,
 	}, nil
 }
 
-// sineChordWAV renders an A-minor triad as a 16-bit mono PCM WAV, with a short
-// fade in and out so playback does not click.
-func sineChordWAV(durationSec float64) []byte {
+// buildMeta reports what this run actually did. It echoes Extra back so the
+// caller-supplied-parameter path is observable end to end — without this, a
+// provider that silently ignored Extra would look identical to one that used it.
+func buildMeta(seed int64, root float64, quality string, extra map[string]any) map[string]any {
+	meta := map[string]any{
+		"provider":   "mock",
+		"seedUsed":   seed,
+		"rootHz":     math.Round(root*100) / 100,
+		"quality":    quality,
+		"sampleRate": 44100,
+	}
+	if len(extra) > 0 {
+		meta["extraReceived"] = extra
+	}
+	return meta
+}
+
+// chordFromSeed maps a seed to a root frequency and a chord quality, so that
+// distinct seeds are distinguishable by ear as well as by byte comparison.
+func chordFromSeed(seed int64) (rootHz float64, quality string) {
+	if seed < 0 {
+		seed = -seed
+	}
+	semitone := seed % 12
+	// A2 = 110 Hz, transposed by an equal-tempered semitone count.
+	rootHz = 110 * math.Pow(2, float64(semitone)/12)
+	if (seed/12)%2 == 0 {
+		return rootHz, "minor"
+	}
+	return rootHz, "major"
+}
+
+// sineChordWAV renders a triad as a 16-bit mono PCM WAV, with a short fade in
+// and out so playback does not click.
+func sineChordWAV(durationSec, rootHz float64, quality string) []byte {
 	const sampleRate = 44100
 	frames := int(durationSec * sampleRate)
-	freqs := []float64{220.0, 261.63, 329.63} // A3, C4, E4
+
+	third := 3.0 // minor
+	if quality == "major" {
+		third = 4.0
+	}
+	freqs := []float64{
+		rootHz,
+		rootHz * math.Pow(2, third/12),
+		rootHz * math.Pow(2, 7.0/12),
+	}
 	fade := int(0.05 * sampleRate)
 
 	var buf bytes.Buffer
@@ -81,9 +134,9 @@ func sineChordWAV(durationSec float64) []byte {
 	buf.WriteString("RIFF")
 	binary.Write(&buf, binary.LittleEndian, uint32(36+dataSize))
 	buf.WriteString("WAVEfmt ")
-	binary.Write(&buf, binary.LittleEndian, uint32(16))       // fmt chunk size
-	binary.Write(&buf, binary.LittleEndian, uint16(1))        // PCM
-	binary.Write(&buf, binary.LittleEndian, uint16(1))        // mono
+	binary.Write(&buf, binary.LittleEndian, uint32(16)) // fmt chunk size
+	binary.Write(&buf, binary.LittleEndian, uint16(1))  // PCM
+	binary.Write(&buf, binary.LittleEndian, uint16(1))  // mono
 	binary.Write(&buf, binary.LittleEndian, uint32(sampleRate))
 	binary.Write(&buf, binary.LittleEndian, uint32(sampleRate*2)) // byte rate
 	binary.Write(&buf, binary.LittleEndian, uint16(2))            // block align

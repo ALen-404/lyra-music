@@ -21,8 +21,8 @@ const (
 )
 
 type Config struct {
-	Role       Role
-	Addr       string
+	Role        Role
+	Addr        string
 	DatabaseURL string
 	CORSOrigins []string
 

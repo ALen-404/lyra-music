@@ -73,6 +73,16 @@ type createGenerationBody struct {
 	Model       string     `json:"model"`
 	DurationSec float64    `json:"durationSec"`
 	ProjectID   *uuid.UUID `json:"projectId"`
+
+	// Seed re-runs a stored recipe. Omit it and Lyra mints one — every take
+	// gets a seed either way, because a take without one cannot be re-rolled.
+	Seed *int64 `json:"seed"`
+	// ParentID records which take this was rolled from.
+	ParentID *uuid.UUID `json:"parentId"`
+	// Params are provider-specific knobs, passed through to the provider's
+	// input mapper untouched. Keys Lyra owns (durationSec, seed) are ignored
+	// here; use the dedicated fields.
+	Params map[string]any `json:"params"`
 }
 
 func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +120,11 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if body.Seed != nil && *body.Seed < 0 {
+		writeErr(w, http.StatusBadRequest, "seed must not be negative")
+		return
+	}
+
 	g, err := a.Store.CreateGeneration(r.Context(), store.NewGeneration{
 		ProjectID:   body.ProjectID,
 		Prompt:      body.Prompt,
@@ -117,6 +132,9 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		Provider:    body.Provider,
 		Model:       body.Model,
 		DurationSec: body.DurationSec,
+		Params:      body.Params,
+		Seed:        body.Seed,
+		ParentID:    body.ParentID,
 	})
 	if err != nil {
 		a.Log.Error("create generation", "err", err)

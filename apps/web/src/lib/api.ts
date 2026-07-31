@@ -30,6 +30,14 @@ export interface Generation {
   audioKey?: string;
   durationSec?: number;
   attempt: number;
+  /** Minted by Lyra before dispatch. Present on every take. */
+  seed?: number;
+  /** The take this one was rolled from. */
+  parentId?: string;
+  /** Groups takes requested together. */
+  batchId?: string;
+  /** What the provider reported about the run. Shape varies by provider. */
+  meta: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }
@@ -89,6 +97,12 @@ export interface CreateGenerationInput {
   provider: string;
   model: string;
   durationSec: number;
+  /** Re-run a stored recipe. Omit and the server mints one. */
+  seed?: number;
+  /** Records which take this was rolled from. */
+  parentId?: string;
+  /** Provider-specific knobs, passed through to the input mapper untouched. */
+  params?: Record<string, unknown>;
 }
 
 export const createGeneration = (input: CreateGenerationInput) =>

@@ -43,12 +43,19 @@ Three supporting choices follow from it:
 - The `Request` and `Result` types are a lowest common denominator. Anything a
   single backend supports uniquely has to reach it through `Extra`, or the
   interface grows — and growing it touches every provider.
-- **Known defect, not yet fixed.** The worker builds `provider.Request` without
-  populating `Seed` or `Extra`, even though both exist and `replicate.go` has
-  code to send them. Consequently every generation to date is unreproducible,
-  and the `Extra` escape hatch described above does not currently work. See
-  [the roadmap](../roadmap.md); this is the first thing v0.2 fixes.
-- `Result` has no field for what the backend actually did. ACE-Step's API
-  returns the seed it used, the rewritten prompt, and detected BPM and key on
-  every call, and we currently have nowhere to put any of it. Adding a `Meta`
-  map is part of the same fix.
+- **Lyra mints the seed, not the provider.** It is generated and persisted with
+  the row at insert time, before any worker sees it, so a take is reproducible
+  even when the backend declines to report which seed it used — which is the
+  case on Replicate. A retry therefore re-runs the same recipe instead of
+  quietly becoming a different take.
+- `Result.Meta` carries back what the backend says it actually did: its own
+  seed, a prompt its planner rewrote, detected tempo and key, the model version
+  that ran. It is free-form because every backend reports a different shape, and
+  it is persisted verbatim. Lyra is the only layer positioned to write this
+  down; before it existed, providers that volunteered the information had
+  nowhere to put it.
+
+Both of the above were defects for the whole of v0.1: the worker built a
+`Request` without `Seed` or `Extra`, so no generation was reproducible and the
+escape hatch this file documented silently did nothing. Fixed in v0.2 as
+[roadmap item 1](../roadmap.md).

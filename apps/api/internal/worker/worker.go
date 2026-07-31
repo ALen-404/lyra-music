@@ -108,6 +108,10 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 		Lyrics:      g.Lyrics,
 		Model:       g.Model,
 		DurationSec: durationFromParams(g.Params),
+		// The seed was minted and persisted at insert time, so a retry re-runs
+		// the same recipe rather than quietly becoming a different take.
+		Seed:  g.Seed,
+		Extra: extraFromParams(g.Params),
 	}
 
 	var lastWrite time.Time
@@ -141,11 +145,12 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 		return
 	}
 
-	if err := w.Store.SucceedGeneration(ctx, g.ID, key, res.DurationSec); err != nil {
+	if err := w.Store.SucceedGeneration(ctx, g.ID, key, res.DurationSec, res.Meta); err != nil {
 		w.Log.Error("could not mark generation succeeded", "id", g.ID, "err", err)
 		return
 	}
-	w.Log.Info("generation succeeded", "id", g.ID, "key", key, "took", time.Since(started))
+	w.Log.Info("generation succeeded",
+		"id", g.ID, "key", key, "seed", g.Seed, "took", time.Since(started))
 }
 
 func (w *Worker) fail(ctx context.Context, g *store.Generation, cause error, retry bool) {
@@ -189,6 +194,28 @@ func durationFromParams(raw json.RawMessage) float64 {
 		return 15
 	}
 	return p.DurationSec
+}
+
+// lyraOwnedParams are stored in the params blob but are not provider-specific
+// knobs: they already reach the provider through dedicated Request fields, and
+// passing them through Extra as well would let them override the mapper.
+var lyraOwnedParams = map[string]bool{"durationSec": true, "seed": true}
+
+// extraFromParams hands the caller's provider-specific parameters to the
+// provider. Without this the Extra escape hatch documented on Request does not
+// exist: callers could set values that were stored and then ignored.
+func extraFromParams(raw json.RawMessage) map[string]any {
+	var all map[string]any
+	if err := json.Unmarshal(raw, &all); err != nil || len(all) == 0 {
+		return nil
+	}
+	for k := range lyraOwnedParams {
+		delete(all, k)
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	return all
 }
 
 // sleep waits for d, reporting false if ctx was canceled first.
