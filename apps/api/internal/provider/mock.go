@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math"
 	"time"
@@ -39,6 +40,9 @@ func (m *Mock) Models() []Model {
 		MaxSec:         60,
 		SupportsLyrics: false,
 		CostPerRunUSD:  &free,
+		// The mock implements every verb so the whole path is exercisable with
+		// no GPU and no key. It is the reference implementation of the contract.
+		Tasks: []Task{TaskExtend, TaskRepaint, TaskCover},
 	}}
 }
 
@@ -62,6 +66,10 @@ func (m *Mock) Generate(ctx context.Context, req Request, onProgress func(Progre
 		case <-time.After(step):
 		}
 		onProgress(Progress{Percent: float64(pct), Message: "synthesising"})
+	}
+
+	if req.Task.ActsOnAudio() {
+		return m.act(ctx, req, dur)
 	}
 
 	// The seed genuinely determines the output: the same seed renders
@@ -101,6 +109,64 @@ func (m *Mock) Generate(ctx context.Context, req Request, onProgress func(Progre
 		ContentType: "audio/wav",
 		Ext:         "wav",
 		DurationSec: dur,
+		Meta:        meta,
+	}, nil
+}
+
+// act performs a task against source audio. The mock does not decode the
+// source — it produces new audio and reports what it was asked to do — but it
+// does read the source to the end, so a provider that never consumes its input
+// cannot pass these tests.
+func (m *Mock) act(ctx context.Context, req Request, dur float64) (*Result, error) {
+	if req.Source == nil {
+		return nil, fmt.Errorf("task %q needs source audio and none was supplied", req.Task)
+	}
+
+	src, err := req.Source(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("open source audio: %w", err)
+	}
+	defer src.Close()
+
+	consumed, err := io.Copy(io.Discard, src)
+	if err != nil {
+		return nil, fmt.Errorf("read source audio: %w", err)
+	}
+
+	var seed int64
+	if req.Seed != nil {
+		seed = *req.Seed
+	}
+	root, quality := chordFromSeed(seed)
+
+	// Each verb changes the output in a way a test can assert on.
+	out := dur
+	switch req.Task {
+	case TaskExtend:
+		// Longer than the source asked for, which is the whole point.
+		out = dur + 5
+	case TaskRepaint:
+		if req.RangeEndSec > req.RangeStartSec {
+			out = req.RangeEndSec - req.RangeStartSec
+		}
+	case TaskCover:
+		// Same length, different performance.
+		root *= 1.5
+	}
+
+	meta := buildMeta(seed, root, quality, req.Extra)
+	meta["task"] = string(req.Task)
+	meta["sourceBytes"] = consumed
+	if req.Task == TaskRepaint {
+		meta["repaintedFrom"] = req.RangeStartSec
+		meta["repaintedTo"] = req.RangeEndSec
+	}
+
+	return &Result{
+		Audio:       io.NopCloser(bytes.NewReader(sineChordWAV(out, root, quality))),
+		ContentType: "audio/wav",
+		Ext:         "wav",
+		DurationSec: out,
 		Meta:        meta,
 	}, nil
 }

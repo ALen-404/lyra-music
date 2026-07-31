@@ -9,9 +9,14 @@ import {
   exportTakes,
   setFavourite,
   streamGeneration,
+  modelSupports,
+  TASK_HINTS,
+  TASK_LABELS,
   type Detected,
   type Generation,
+  type Model,
   type Recipe,
+  type Task,
 } from "@/lib/api";
 import { Waveform } from "./Waveform";
 
@@ -34,17 +39,23 @@ export function TakeCard({
   onRollAgain,
   onStartFrom,
   onPinDetected,
+  model,
+  onAct,
 }: {
   initial: Generation;
   index: number;
   onRollAgain: (from: Generation) => void;
   onStartFrom: (recipe: Recipe) => void;
   onPinDetected?: (d: Detected) => void;
+  /** The model this take came from, for deciding which verbs can work. */
+  model?: Model | null;
+  onAct?: (source: Generation, task: Task, range?: [number, number]) => void;
 }) {
   const [gen, setGen] = useState(initial);
   const [showRecipe, setShowRecipe] = useState(false);
   const [copied, setCopied] = useState(false);
   const [starring, setStarring] = useState(false);
+  const [pickingRange, setPickingRange] = useState(false);
 
   useEffect(() => {
     if (isTerminal(gen.status)) return;
@@ -67,6 +78,12 @@ export function TakeCard({
 
   const recipe = recipeOf(gen);
   const detected = detectedOf(gen);
+  // Only verbs this model can actually perform. A button that cannot work is
+  // worse than an absent one — especially for the zero-GPU majority, whose
+  // models are generate-only.
+  const verbs = (["extend", "repaint", "cover"] as const).filter((t) =>
+    modelSupports(model, t),
+  );
   const running = gen.status === "running" || gen.status === "queued";
 
   async function copyRecipe() {
@@ -125,6 +142,14 @@ export function TakeCard({
             title="The first take came back empty, so it was rolled again with a new seed"
           >
             rerolled
+          </span>
+        )}
+        {gen.task !== "generate" && (
+          <span
+            className="rounded border border-ink-800 px-1.5 py-0.5 font-mono text-xs text-ink-400"
+            title={`Made out of another take (${gen.task})`}
+          >
+            {gen.task}
           </span>
         )}
         {gen.parentId && (
@@ -189,6 +214,36 @@ export function TakeCard({
             </button>
           )}
         </div>
+      )}
+
+      {gen.status === "succeeded" && onAct && verbs.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {verbs.map((task) => (
+            <button
+              key={task}
+              type="button"
+              title={TASK_HINTS[task]}
+              onClick={() => {
+                if (task !== "repaint") return onAct(gen, task);
+                setPickingRange((v) => !v);
+              }}
+              className="rounded border border-ink-700 bg-ink-950/70 px-2.5 py-1 text-xs text-ink-400 transition hover:border-lyra-500 hover:text-lyra-300"
+            >
+              {TASK_LABELS[task]}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {pickingRange && (
+        <RangePicker
+          max={gen.durationSec ?? 30}
+          onCancel={() => setPickingRange(false)}
+          onConfirm={(from, to) => {
+            setPickingRange(false);
+            onAct?.(gen, "repaint", [from, to]);
+          }}
+        />
       )}
 
       <footer className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
@@ -327,6 +382,66 @@ function Chip({ label, title }: { label: string; title: string }) {
     >
       {label}
     </span>
+  );
+}
+
+/**
+ * Picks the stretch to redo. Two sliders rather than a dragged selection on the
+ * waveform: dragging is nicer, but this works on a phone, is reachable by
+ * keyboard, and states the numbers out loud.
+ */
+function RangePicker({
+  max,
+  onConfirm,
+  onCancel,
+}: {
+  max: number;
+  onConfirm: (from: number, to: number) => void;
+  onCancel: () => void;
+}) {
+  // Defaults to the last third, which is where a take most often goes wrong.
+  const [from, setFrom] = useState(() => Math.round(max * 0.66));
+  const [to, setTo] = useState(() => Math.round(max));
+
+  const lo = Math.min(from, to);
+  const hi = Math.max(from, to);
+  const valid = hi - lo >= 1;
+
+  return (
+    <div className="mt-3 rounded border border-ink-800 bg-ink-950/60 p-3">
+      <p className="text-xs text-ink-400">
+        Redo from{" "}
+        <span className="font-mono text-ink-200">{lo.toFixed(0)}s</span> to{" "}
+        <span className="font-mono text-ink-200">{hi.toFixed(0)}s</span>. The
+        rest is kept.
+      </p>
+      <div className="mt-2 space-y-2">
+        <input
+          type="range" min={0} max={Math.max(1, Math.floor(max))} step={1}
+          value={from} onChange={(e) => setFrom(Number(e.target.value))}
+          aria-label="Start of the part to redo"
+          className="w-full accent-lyra-500"
+        />
+        <input
+          type="range" min={0} max={Math.max(1, Math.floor(max))} step={1}
+          value={to} onChange={(e) => setTo(Number(e.target.value))}
+          aria-label="End of the part to redo"
+          className="w-full accent-lyra-500"
+        />
+      </div>
+      <div className="mt-2 flex gap-3 text-xs">
+        <button
+          type="button" disabled={!valid}
+          onClick={() => onConfirm(lo, hi)}
+          className="text-lyra-300 underline underline-offset-2 disabled:opacity-40"
+        >
+          Redo this part
+        </button>
+        <button type="button" onClick={onCancel} className="text-ink-700 hover:text-ink-400">
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }
 

@@ -65,6 +65,12 @@ export interface Generation {
   qualityRetries: number;
   /** Starred, and therefore kept when pruning. */
   favourite: boolean;
+  /** What this run was asked to do. */
+  task: Task;
+  /** The take whose audio this was made out of. */
+  sourceId?: string;
+  rangeStartSec?: number;
+  rangeEndSec?: number;
   /** One sentence on what to do about `error`. Derived by the server on read. */
   errorHint?: string;
   createdAt: string;
@@ -79,6 +85,32 @@ export interface Model {
   supportsLyrics: boolean;
   /** Expected cost of one run. Absent means unknown — never render it as 0. */
   costPerRunUsd?: number;
+  /** Verbs beyond plain generation. Absent means generate-only. */
+  tasks?: Task[];
+}
+
+export type Task = "generate" | "extend" | "repaint" | "cover";
+
+/**
+ * Plain names for the verbs. The user does not need the word "repaint" — they
+ * need to know what the button does to the thing they just listened to.
+ */
+export const TASK_LABELS: Record<Exclude<Task, "generate">, string> = {
+  extend: "Make it longer",
+  repaint: "Redo a part",
+  cover: "Same song, new style",
+};
+
+export const TASK_HINTS: Record<Exclude<Task, "generate">, string> = {
+  extend: "Continues past the end of this take.",
+  repaint: "Replaces a stretch of this take, keeping the rest.",
+  cover: "Performs this take again from a new description.",
+};
+
+export function modelSupports(model: Model | null | undefined, task: Task): boolean {
+  if (!model) return false;
+  if (task === "generate") return true;
+  return (model.tasks ?? []).includes(task);
 }
 
 export interface Preset {
@@ -274,6 +306,11 @@ export interface CreateGenerationInput {
   params?: Record<string, unknown>;
   /** How many takes of this recipe to queue. Defaults to 1, capped at 8. */
   count?: number;
+  /** Defaults to "generate". Anything else acts on sourceId's audio. */
+  task?: Task;
+  sourceId?: string;
+  rangeStartSec?: number;
+  rangeEndSec?: number;
 }
 
 /** Always returns an array — one entry per take, even when count is 1. */

@@ -68,6 +68,10 @@ type Config struct {
 	// through the Apple GPU, so a containerised server silently runs on CPU.
 	ACEStepURL   string
 	ACEStepToken string
+	// ACEStepTasks are the verbs the operator has confirmed their server can
+	// perform. Empty means generate-only, which is the safe default: a verb we
+	// have not confirmed would render as a button that cannot work.
+	ACEStepTasks []provider.Task
 
 	WorkerConcurrency int
 	MaxAttempts       int
@@ -91,6 +95,7 @@ func Load() (*Config, error) {
 		ReplicateToken:    env("REPLICATE_API_TOKEN", ""),
 		ACEStepURL:        strings.TrimSuffix(env("LYRA_ACESTEP_URL", ""), "/"),
 		ACEStepToken:      env("ACESTEP_API_KEY", ""),
+		ACEStepTasks:      parseTasks(env("LYRA_ACESTEP_TASKS", "")),
 		WorkerConcurrency: envInt("LYRA_WORKER_CONCURRENCY", 4),
 		MaxAttempts:       envInt("LYRA_MAX_ATTEMPTS", 3),
 	}
@@ -175,6 +180,19 @@ func (c *Config) checkExposure() error {
 	}
 
 	return nil
+}
+
+// parseTasks reads a comma-separated capability list, ignoring anything it does
+// not recognise rather than refusing to boot over a typo in an optional field.
+func parseTasks(raw string) []provider.Task {
+	var out []provider.Task
+	for _, part := range splitCSV(raw) {
+		t := provider.Task(strings.ToLower(part))
+		if t.Valid() && t.ActsOnAudio() {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func env(k, def string) string {

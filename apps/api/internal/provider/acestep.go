@@ -33,6 +33,16 @@ type ACEStep struct {
 	BaseURL string
 	Token   string
 	Client  *http.Client
+	// Tasks beyond plain generation that this server is known to support.
+	//
+	// Opt-in rather than assumed: ACE-Step documents repaint, cover and extend
+	// as task types, but whether a given build exposes an audio input over the
+	// REST API — and under which field name — is not something Lyra can find
+	// out without trying it and spending someone's time. Advertising a verb we
+	// have not confirmed would put a dead button in front of the people this
+	// product is for. Set LYRA_ACESTEP_TASKS once your server is known to
+	// handle them.
+	Tasks []Task
 
 	// catalog is refreshed from the server, because a hardcoded model list goes
 	// stale and only the server knows what is actually loaded on this machine.
@@ -41,10 +51,11 @@ type ACEStep struct {
 }
 
 // free is defined in mock.go; a local model costs nothing per run either.
-func NewACEStep(baseURL, token string) *ACEStep {
+func NewACEStep(baseURL, token string, tasks []Task) *ACEStep {
 	return &ACEStep{
 		BaseURL: strings.TrimSuffix(baseURL, "/"),
 		Token:   token,
+		Tasks:   tasks,
 		// Generous: a first request can block behind model weights loading.
 		Client: &http.Client{Timeout: 120 * time.Second},
 	}
@@ -66,6 +77,12 @@ var defaultACEStepModels = []Model{{
 	CostPerRunUSD:  &free,
 }}
 
+// withTasks stamps the operator-declared capabilities onto a model.
+func (a *ACEStep) withTasks(m Model) Model {
+	m.Tasks = a.Tasks
+	return m
+}
+
 func (a *ACEStep) Models() []Model {
 	if len(a.catalog) > 0 && time.Since(a.fetchedAt) < 5*time.Minute {
 		return a.catalog
@@ -79,7 +96,11 @@ func (a *ACEStep) Models() []Model {
 		if len(a.catalog) > 0 {
 			return a.catalog // a stale list beats an empty one
 		}
-		return defaultACEStepModels
+		out := make([]Model, 0, len(defaultACEStepModels))
+		for _, m := range defaultACEStepModels {
+			out = append(out, a.withTasks(m))
+		}
+		return out
 	}
 
 	a.catalog = models
@@ -109,14 +130,14 @@ func (a *ACEStep) fetchModels(ctx context.Context) ([]Model, error) {
 
 	out := make([]Model, 0, len(names))
 	for _, name := range names {
-		out = append(out, Model{
+		out = append(out, a.withTasks(Model{
 			ID:             name,
 			Label:          name + " (local)",
 			Description:    "Loaded on your ACE-Step server.",
 			MaxSec:         240,
 			SupportsLyrics: true,
 			CostPerRunUSD:  &free,
-		})
+		}))
 	}
 	return out, nil
 }
@@ -175,6 +196,13 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 	}
 	if req.Model != "" {
 		input["model"] = req.Model
+	}
+	if req.Task.ActsOnAudio() {
+		input["task"] = string(req.Task)
+		if req.Task == TaskRepaint {
+			input["repaint_start"] = req.RangeStartSec
+			input["repaint_end"] = req.RangeEndSec
+		}
 	}
 	if req.Seed != nil {
 		input["seed"] = *req.Seed

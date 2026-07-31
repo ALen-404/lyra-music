@@ -154,6 +154,14 @@ type createGenerationBody struct {
 	// Count queues several takes of the same recipe, sharing a batch and
 	// differing only by seed. Defaults to 1.
 	Count int `json:"count"`
+
+	// Task defaults to "generate". Anything else acts on SourceID's audio and
+	// is rejected unless the chosen model advertises it.
+	Task provider.Task `json:"task"`
+	// SourceID is the take whose audio the task works on.
+	SourceID      *uuid.UUID `json:"sourceId"`
+	RangeStartSec *float64   `json:"rangeStartSec"`
+	RangeEndSec   *float64   `json:"rangeEndSec"`
 }
 
 func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
@@ -185,10 +193,28 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, status, err.Error())
 		return
 	}
-	if !hasModel(p.Models(), body.Model) {
+	model, found := findModel(p.Models(), body.Model)
+	if !found {
 		writeErr(w, http.StatusBadRequest,
 			"provider "+body.Provider+" has no model "+body.Model)
 		return
+	}
+
+	if !body.Task.Valid() {
+		writeErr(w, http.StatusBadRequest, "unknown task "+string(body.Task))
+		return
+	}
+	if !model.Supports(body.Task) {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf(
+			"%s cannot %s. Pick a model that can, or generate from scratch.",
+			model.Label, body.Task))
+		return
+	}
+	if body.Task.ActsOnAudio() {
+		if err := a.checkSource(r, body); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 
 	if body.Seed != nil && *body.Seed < 0 {
@@ -225,6 +251,10 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		Seed:            body.Seed,
 		ParentID:        body.ParentID,
 		CostEstimateUSD: cost,
+		Task:            string(body.Task),
+		SourceID:        body.SourceID,
+		RangeStartSec:   body.RangeStartSec,
+		RangeEndSec:     body.RangeEndSec,
 	}, body.Count)
 	if err != nil {
 		a.Log.Error("create generation", "err", err)
@@ -365,13 +395,47 @@ func (a *API) cors(next http.Handler) http.Handler {
 	})
 }
 
-func hasModel(models []provider.Model, id string) bool {
-	for _, m := range models {
-		if m.ID == id {
-			return true
+// checkSource refuses a task whose source is absent, unfinished, or whose range
+// is nonsense — all of which are cheaper to catch here than after a paid run.
+func (a *API) checkSource(r *http.Request, body createGenerationBody) error {
+	if body.SourceID == nil {
+		return fmt.Errorf("%s needs a sourceId", body.Task)
+	}
+	src, err := a.Store.GetGeneration(r.Context(), *body.SourceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("no take with id %s", *body.SourceID)
+	}
+	if err != nil {
+		return fmt.Errorf("could not load the source take")
+	}
+	if src.Status != store.StatusSucceeded || src.AudioKey == nil {
+		return fmt.Errorf("that take has no audio to work from")
+	}
+
+	if body.Task == provider.TaskRepaint {
+		if body.RangeStartSec == nil || body.RangeEndSec == nil {
+			return fmt.Errorf("repaint needs rangeStartSec and rangeEndSec")
+		}
+		if *body.RangeEndSec <= *body.RangeStartSec {
+			return fmt.Errorf("the range must end after it starts")
+		}
+		if *body.RangeStartSec < 0 {
+			return fmt.Errorf("the range cannot start before zero")
+		}
+		if src.DurationSec != nil && *body.RangeStartSec >= *src.DurationSec {
+			return fmt.Errorf("the range starts past the end of that take")
 		}
 	}
-	return false
+	return nil
+}
+
+func findModel(models []provider.Model, id string) (provider.Model, bool) {
+	for _, m := range models {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return provider.Model{}, false
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -93,7 +93,7 @@ func TestACEStepGenerate(t *testing.T) {
 	for _, nested := range []bool{false, true} {
 		fake := &fakeACEStep{pollsBeforeDone: 2, nestAsString: nested}
 		srv := fake.server(t)
-		p := NewACEStep(srv.URL, "")
+		p := NewACEStep(srv.URL, "", nil)
 
 		seed := int64(4242)
 		res, err := p.Generate(context.Background(), Request{
@@ -143,7 +143,7 @@ func TestACEStepFailureKeepsTheServersWords(t *testing.T) {
 	fake := &fakeACEStep{pollsBeforeDone: 1, failTask: true}
 	srv := fake.server(t)
 
-	_, err := NewACEStep(srv.URL, "").Generate(context.Background(),
+	_, err := NewACEStep(srv.URL, "", nil).Generate(context.Background(),
 		Request{Prompt: "x", DurationSec: 10}, func(Progress) {})
 	if err == nil {
 		t.Fatal("a failed task was reported as success")
@@ -157,7 +157,7 @@ func TestACEStepCatalogueComesFromTheServer(t *testing.T) {
 	fake := &fakeACEStep{models: []string{"acestep-v15-base", "acestep-v15-turbo"}}
 	srv := fake.server(t)
 
-	models := NewACEStep(srv.URL, "").Models()
+	models := NewACEStep(srv.URL, "", nil).Models()
 	if len(models) != 2 || models[0].ID != "acestep-v15-base" {
 		t.Fatalf("catalogue not read from the server: %#v", models)
 	}
@@ -168,7 +168,7 @@ func TestACEStepCatalogueComesFromTheServer(t *testing.T) {
 
 func TestACEStepFallsBackWhenServerIsDown(t *testing.T) {
 	// Booting must not depend on the GPU box being reachable.
-	p := NewACEStep("http://127.0.0.1:1", "")
+	p := NewACEStep("http://127.0.0.1:1", "", nil)
 	if got := p.Models(); len(got) == 0 {
 		t.Fatal("an unreachable server produced an empty catalogue")
 	}
@@ -178,7 +178,7 @@ func TestACEStepFallsBackWhenServerIsDown(t *testing.T) {
 }
 
 func TestACEStepUnconfigured(t *testing.T) {
-	p := NewACEStep("", "")
+	p := NewACEStep("", "", nil)
 	if p.Configured() {
 		t.Fatal("an empty URL should not count as configured")
 	}
