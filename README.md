@@ -134,6 +134,19 @@ curl -X POST localhost:8080/api/generations \
 
 Swap `"provider":"mock","model":"sine"` to exercise the pipeline without a key.
 
+There is also a CLI, for what a browser is bad at:
+
+```bash
+go build -o lyra ./apps/api/cmd/lyra
+```
+
+```bash
+lyra generate -p "warm analog pad, slow filter swell" -n 4 -wait
+```
+
+It composes with the shell — `lyra list -n 100 | jq -r '.[].id' | lyra export -o keep.zip`.
+Full route reference in [docs/openapi.yaml](docs/openapi.yaml).
+
 ## Model licensing — read this before you ship anything
 
 Lyra is Apache-2.0. **The models it calls are not, and their terms differ sharply.**
@@ -154,7 +167,8 @@ versions with `LYRA_REPLICATE_MODELS` when you care about reproducibility.
 | [Decision records](docs/adr/) | Why it is built this way — Go over Python, Postgres as the queue, proxying audio, who we build for |
 | [Writing a provider](docs/providers.md) | The extension point: four methods and a worked example |
 | [Roadmap](docs/roadmap.md) | What is next, **what we cut and on what evidence**, and the open questions |
-| [Security](SECURITY.md) | Threat model, and a known weakness in the default configuration |
+| [API reference](docs/openapi.yaml) | Every route, as OpenAPI. Unstable by design — read the note at the top |
+| [Security](SECURITY.md) | Threat model, and how access control works |
 | [Contributing](CONTRIBUTING.md) | Setup, checks, conventions |
 
 ## Roadmap
