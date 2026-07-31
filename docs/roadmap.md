@@ -183,6 +183,24 @@ has gone missing — a recipe is worth keeping either way. Every market leader
 moved backwards on ownership within a year, so this is the one thing that must
 never acquire a condition.
 
+**A documented API and a CLI.** ✅ [`docs/openapi.yaml`](openapi.yaml) covers
+every route, checked against the router. It is `/api`, not `/api/v1`, and says
+so: the composition format is still moving, and publishing a versioned contract
+now would buy a permanent compatibility tax for no user.
+
+`lyra` is a small CLI sharing the server's module, so it uses the same types and
+there is no SDK to drift. It exists for what a browser is bad at — queueing
+takes overnight, exporting a library from a script — and composes with the
+shell:
+
+```
+lyra list -n 100 | jq -r '.[] | select(.status=="succeeded") | .id' | lyra export -o keep.zip
+```
+
+Cut permanently from that bundle, as planned: webhooks (the server is yours and
+SSE already exists), published multi-language SDKs, a key-minting UI, and any
+promise of stems.
+
 ## Later
 
 - **Act on a take** — verbs that compile to ACE-Step's repaint/cover/complete
@@ -192,8 +210,9 @@ never acquire a condition.
 - **Rename and auto-titles** — deliberately not built. The batch header already
   shows the prompt that produced the takes, which is the natural title; a
   rename field is surface without a demonstrated need. Revisit if anyone asks.
-- **`/api/v0` and a small CLI** — document what exists, add an OpenAPI spec and
-  static bearer tokens. Explicitly *not* webhooks or published SDKs.
+- **Act on a take** — the last thing from the original list still standing.
+  Needs capability flags on `Model` so the UI can hide verbs a backend does not
+  support rather than rendering dead buttons.
 
 ## Cut, and why
 

@@ -1,0 +1,479 @@
+openapi: 3.1.0
+
+info:
+  title: Lyra
+  version: "0"
+  description: |
+    Lyra's HTTP surface.
+
+    **This is `/api`, not `/api/v1`, and it is not stable.** The composition
+    format is still moving, and publishing a versioned contract at this stage
+    would buy a permanent compatibility tax for no user. Expect changes; pin a
+    commit if you depend on it.
+
+    Deliberately absent, and not planned: webhooks (the server is yours and SSE
+    already exists), published multi-language SDKs, and any key-minting UI.
+
+    ## Authentication
+
+    None when `LYRA_ACCESS_PASSWORD` is unset, which is only reachable on a
+    loopback bind — the API refuses to start exposed without one. When it is
+    set, every route except `/health` and `/session` requires either the session
+    cookie or `Authorization: Bearer <password>`.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+servers:
+  - url: http://127.0.0.1:8080
+    description: Default self-host
+
+security:
+  - bearer: []
+
+tags:
+  - name: generation
+  - name: library
+  - name: server
+
+paths:
+  /api/health:
+    get:
+      tags: [server]
+      summary: Liveness, including a database ping
+      security: []
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "503": { description: The database is unreachable }
+
+  /api/session:
+    get:
+      tags: [server]
+      summary: Whether a password is required, and whether this client has used it
+      security: []
+      responses:
+        "200":
+          description: Session state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  required: { type: boolean }
+                  authenticated: { type: boolean }
+    post:
+      tags: [server]
+      summary: Exchange the shared password for a session cookie
+      security: []
+      description: |
+        Sets an HttpOnly `SameSite=Lax` cookie. A cookie rather than a header
+        because `<audio>` and `EventSource` cannot send one, and audio playback
+        and the progress stream have to keep working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200": { description: Authenticated }
+        "401": { description: Wrong password }
+
+  /api/providers:
+    get:
+      tags: [server]
+      summary: Configured providers and their models
+      description: |
+        Only providers whose credentials are present appear here. A provider
+        that is compiled in but unconfigured is omitted rather than shown as
+        broken.
+      responses:
+        "200":
+          description: Catalogue
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    provider: { type: string, example: acestep }
+                    models:
+                      type: array
+                      items: { $ref: "#/components/schemas/Model" }
+
+  /api/providers/{name}/check:
+    get:
+      tags: [server]
+      summary: Ask a provider whether its credentials actually work
+      description: |
+        Always answers 200; the verdict is in the body. `checked: false` means
+        the provider cannot verify itself, which is not the same as failing.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Verdict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  provider: { type: string }
+                  ok: { type: boolean }
+                  checked: { type: boolean }
+                  error: { type: string }
+                  hint: { type: string }
+
+  /api/presets:
+    get:
+      tags: [server]
+      summary: Starting points loaded from disk
+      responses:
+        "200":
+          description: Presets, default first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Preset" }
+
+  /api/usage:
+    get:
+      tags: [library]
+      summary: Spend so far this calendar month
+      description: |
+        Counts failed takes, because those are spent money, and reports how many
+        runs had no known price so the total never reads as complete when it is
+        not. Lyra cannot enforce a cap: Replicate exposes no spend endpoint.
+      responses:
+        "200":
+          description: Usage
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Usage" }
+
+  /api/library:
+    get:
+      tags: [library]
+      summary: Counts and storage in use
+      responses:
+        "200":
+          description: Summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  takes: { type: integer }
+                  favourites: { type: integer }
+                  prunable: { type: integer }
+                  storageBytes:
+                    type: integer
+                    format: int64
+                    description: -1 when storage could not be measured. Never render as 0.
+
+  /api/generations:
+    get:
+      tags: [generation]
+      summary: Recent takes, newest first
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, maximum: 200 }
+      responses:
+        "200":
+          description: Takes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Generation" }
+    post:
+      tags: [generation]
+      summary: Queue one or more takes of a recipe
+      description: |
+        Always returns an array, even for a single take: a client that handles a
+        batch handles one for free, and the reverse is where special cases grow.
+
+        Takes in a batch share a `batchId` and differ only by seed. An
+        explicitly supplied `seed` applies to the first take only, since
+        otherwise every take would be identical.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateGeneration" }
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Generation" }
+        "400": { description: Invalid request, or no such model }
+        "412": { description: That provider has no credentials }
+
+  /api/generations/{id}:
+    get:
+      tags: [generation]
+      summary: One take
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: Take
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Generation" }
+        "404": { description: No such take }
+
+  /api/generations/{id}/events:
+    get:
+      tags: [generation]
+      summary: Progress as Server-Sent Events
+      description: |
+        Emits `event: progress` frames and closes as soon as the take reaches a
+        terminal state. A snapshot is sent immediately on connect, so a client
+        that attaches late still converges.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+
+  /api/generations/{id}/audio:
+    get:
+      tags: [generation]
+      summary: The audio bytes
+      description: |
+        Addressed by take id, never by object key, so a client cannot reach an
+        arbitrary path in storage. Range requests are not supported.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: Audio
+          content:
+            audio/wav: { schema: { type: string, format: binary } }
+        "404": { description: No audio yet, or the object is missing }
+
+  /api/generations/{id}/favourite:
+    post:
+      tags: [library]
+      summary: Star or unstar a take
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favourite]
+              properties:
+                favourite: { type: boolean }
+      responses:
+        "200":
+          description: The updated take
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Generation" }
+
+  /api/generations/delete:
+    post:
+      tags: [library]
+      summary: Delete takes and their audio
+      description: |
+        Either name ids, or set `unfavouritedOnly` to prune everything unstarred
+        — the only bulk delete offered, because it is the one nobody regrets. A
+        starred take is never removed by a prune.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items: { type: string, format: uuid }
+                unfavouritedOnly: { type: boolean }
+      responses:
+        "200":
+          description: What was removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: integer }
+                  orphaned:
+                    type: integer
+                    description: Rows removed whose audio could not be deleted.
+
+  /api/export:
+    post:
+      tags: [library]
+      summary: A ZIP of audio and recipe sidecars
+      description: |
+        One `.json` sidecar per take carrying the recipe, the lineage, and what
+        the provider reported, plus the audio when it exists. The sidecar is
+        written even for failed takes.
+
+        No tier, no cap, no watermark.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  maxItems: 200
+                  items: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Archive
+          content:
+            application/zip: { schema: { type: string, format: binary } }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: The value of `LYRA_ACCESS_PASSWORD`. Omit when none is set.
+
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  schemas:
+    Model:
+      type: object
+      properties:
+        id: { type: string }
+        label: { type: string }
+        description: { type: string }
+        maxSec: { type: number }
+        supportsLyrics: { type: boolean }
+        costPerRunUsd:
+          type: number
+          description: |
+            Absent means unknown, which must never be rendered as zero — 0 means
+            genuinely free, as a local model is.
+
+    Preset:
+      type: object
+      properties:
+        id: { type: string }
+        label: { type: string }
+        description: { type: string }
+        prompt: { type: string }
+        lyrics: { type: string }
+        durationSec: { type: number }
+        default: { type: boolean }
+        params: { type: object, additionalProperties: true }
+
+    Usage:
+      type: object
+      properties:
+        since: { type: string, format: date-time }
+        takes: { type: integer }
+        failedTakes: { type: integer }
+        estimatedUsd: { type: number }
+        unpricedTakes: { type: integer }
+
+    CreateGeneration:
+      type: object
+      required: [prompt, provider, model]
+      properties:
+        prompt: { type: string }
+        lyrics: { type: string }
+        provider: { type: string }
+        model: { type: string }
+        durationSec: { type: number, default: 15, maximum: 300 }
+        count:
+          type: integer
+          default: 1
+          maximum: 8
+          description: Takes to queue. Each is a separate provider run, and a separate bill.
+        seed:
+          type: integer
+          format: int64
+          description: Re-runs a stored recipe. Omit and one is minted.
+        parentId:
+          type: string
+          format: uuid
+          description: The take this was rolled from.
+        params:
+          type: object
+          additionalProperties: true
+          description: |
+            Provider-specific knobs, passed to the input mapper untouched. This
+            is where `bpm`, `key_scale` and `time_signature` reach ACE-Step.
+
+    Generation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        prompt: { type: string }
+        lyrics: { type: string }
+        provider: { type: string }
+        model: { type: string }
+        params: { type: object, additionalProperties: true }
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, canceled]
+        progress: { type: number }
+        message: { type: string }
+        error:
+          type: string
+          description: The provider's own text, untruncated and unaltered.
+        errorHint:
+          type: string
+          description: |
+            One actionable sentence. Derived on read, never stored, so improving
+            the mapping improves takes that already failed.
+        audioKey: { type: string }
+        durationSec: { type: number }
+        attempt: { type: integer }
+        qualityRetries:
+          type: integer
+          description: Rolls spent because the audio failed its checks.
+        seed: { type: integer, format: int64 }
+        parentId: { type: string, format: uuid }
+        batchId: { type: string, format: uuid }
+        favourite: { type: boolean }
+        costEstimateUsd:
+          type: number
+          description: Catalogue price at queue time. Absent when unknown.
+        meta:
+          type: object
+          additionalProperties: true
+          description: |
+            What the provider said it actually did, plus what Lyra measured.
+            Shapes differ per provider. ACE-Step reports `detected` (bpm,
+            keyScale, timeSignature), `resolvedPrompt` (its planner rewrites the
+            caption by default), and `seedUsed`.
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
