@@ -63,6 +63,12 @@ type Config struct {
 	ReplicateToken  string
 	ReplicateModels []provider.ReplicateModel
 
+	// ACEStepURL points at a local ACE-Step server's REST API. Empty disables
+	// the provider. On macOS it must be a host address: Docker cannot pass
+	// through the Apple GPU, so a containerised server silently runs on CPU.
+	ACEStepURL   string
+	ACEStepToken string
+
 	WorkerConcurrency int
 	MaxAttempts       int
 }
@@ -83,6 +89,8 @@ func Load() (*Config, error) {
 		S3SecretKey:       env("S3_SECRET_KEY", ""),
 		S3UseSSL:          envBool("S3_USE_SSL", false),
 		ReplicateToken:    env("REPLICATE_API_TOKEN", ""),
+		ACEStepURL:        strings.TrimSuffix(env("LYRA_ACESTEP_URL", ""), "/"),
+		ACEStepToken:      env("ACESTEP_API_KEY", ""),
 		WorkerConcurrency: envInt("LYRA_WORKER_CONCURRENCY", 4),
 		MaxAttempts:       envInt("LYRA_MAX_ATTEMPTS", 3),
 	}

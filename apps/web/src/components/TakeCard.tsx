@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react";
 import {
   audioUrl,
+  detectedOf,
   isTerminal,
   recipeOf,
   streamGeneration,
+  type Detected,
   type Generation,
   type Recipe,
 } from "@/lib/api";
@@ -29,11 +31,13 @@ export function TakeCard({
   index,
   onRollAgain,
   onStartFrom,
+  onPinDetected,
 }: {
   initial: Generation;
   index: number;
   onRollAgain: (from: Generation) => void;
   onStartFrom: (recipe: Recipe) => void;
+  onPinDetected?: (d: Detected) => void;
 }) {
   const [gen, setGen] = useState(initial);
   const [showRecipe, setShowRecipe] = useState(false);
@@ -59,6 +63,7 @@ export function TakeCard({
   }, [gen.id]);
 
   const recipe = recipeOf(gen);
+  const detected = detectedOf(gen);
   const running = gen.status === "running" || gen.status === "queued";
 
   async function copyRecipe() {
@@ -128,6 +133,30 @@ export function TakeCard({
       {gen.status === "succeeded" && (
         <div className="mt-3">
           <Waveform url={audioUrl(gen.id)} />
+        </div>
+      )}
+
+      {detected && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-ink-700">The model reports:</span>
+          {detected.bpm !== undefined && (
+            <Chip label={`${Math.round(detected.bpm)} BPM`} title="Beats per minute — how fast it is" />
+          )}
+          {detected.keyScale && (
+            <Chip label={detected.keyScale} title="The key it settled in" />
+          )}
+          {detected.timeSignature && (
+            <Chip label={detected.timeSignature} title="How many beats to a bar" />
+          )}
+          {onPinDetected && (
+            <button
+              type="button"
+              onClick={() => onPinDetected(detected)}
+              className="text-xs text-ink-400 underline underline-offset-2 transition hover:text-lyra-300"
+            >
+              Use these next
+            </button>
+          )}
         </div>
       )}
 
@@ -243,6 +272,22 @@ function Failure({ gen }: { gen: Generation }) {
         {copied ? "Copied" : "Copy for a bug report"}
       </button>
     </div>
+  );
+}
+
+/**
+ * A detected value, glossed. These are the only place musical vocabulary
+ * appears in the UI, and it appears attached to audio the user already chose
+ * to listen to — which teaches the word instead of demanding it up front.
+ */
+function Chip({ label, title }: { label: string; title: string }) {
+  return (
+    <span
+      title={title}
+      className="cursor-help rounded border border-ink-800 bg-ink-900/60 px-2 py-0.5 font-mono text-xs text-ink-400"
+    >
+      {label}
+    </span>
   );
 }
 

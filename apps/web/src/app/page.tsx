@@ -10,7 +10,9 @@ import {
   groupIntoBatches,
   listGenerations,
   UnauthorizedError,
+  detectedToParams,
   type CatalogEntry,
+  type Detected,
   type Generation,
   type Preset,
   type Recipe,
@@ -33,6 +35,9 @@ export default function Home() {
   const [duration, setDuration] = useState(15);
   const [count, setCount] = useState(2);
   const [presets, setPresets] = useState<Preset[]>([]);
+  // Musical values pinned from a take the user liked. Sent as provider params
+  // on the next run — the only route by which tempo and key enter the form.
+  const [pinned, setPinned] = useState<Record<string, unknown> | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -145,6 +150,7 @@ export default function Home() {
       model: model.id,
       durationSec: duration,
       count,
+      params: pinned ?? undefined,
     });
   }
 
@@ -164,6 +170,11 @@ export default function Home() {
       parentId: from.id,
       count: 1,
     });
+  }
+
+  function pinDetected(d: Detected) {
+    setPinned(detectedToParams(d));
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function applyPreset(p: Preset) {
@@ -337,6 +348,24 @@ export default function Home() {
           </div>
         </Field>
 
+        {pinned && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-lyra-500/40 bg-lyra-500/10 px-3 py-2 text-xs">
+            <span className="text-lyra-300">Asking for:</span>
+            {Object.entries(pinned).map(([k, v]) => (
+              <span key={k} className="font-mono text-lyra-300/90">
+                {String(v)}
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={() => setPinned(null)}
+              className="ml-auto text-ink-400 underline underline-offset-2 hover:text-ink-200"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
         {lyricsWarning && (
           <p className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-300">
             {lyricsWarning}
@@ -385,6 +414,7 @@ export default function Home() {
                 batch={batch}
                 onRollAgain={rollAgain}
                 onStartFrom={startFrom}
+                onPinDetected={pinDetected}
               />
             ))}
           </div>

@@ -66,13 +66,20 @@ func run(log *slog.Logger) error {
 
 	// Order matters: the frontend defaults to the first entry in the catalog, so
 	// real providers come first and the offline mock is the fallback.
+	// Order matters: the frontend defaults to the first entry in the catalogue.
+	// Local first — it is free and private, so when it is available it should
+	// be what a user lands on.
 	registry := provider.NewRegistry(
+		provider.NewACEStep(cfg.ACEStepURL, cfg.ACEStepToken),
 		provider.NewReplicate(cfg.ReplicateToken, cfg.ReplicateModels),
 		provider.NewMock(),
 	)
-	if cfg.ReplicateToken == "" {
-		log.Warn("no hosted provider configured — only the offline mock is available; " +
-			"set REPLICATE_API_TOKEN to generate real audio")
+	if cfg.ReplicateToken == "" && cfg.ACEStepURL == "" {
+		log.Warn("no real provider configured — only the offline mock is available; " +
+			"set REPLICATE_API_TOKEN for hosted models, or LYRA_ACESTEP_URL for a local one")
+	}
+	if cfg.ACEStepURL != "" {
+		log.Info("local provider configured", "acestep", cfg.ACEStepURL)
 	}
 
 	var wg sync.WaitGroup

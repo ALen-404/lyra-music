@@ -100,6 +100,38 @@ export interface Usage {
 }
 
 export const getPresets = () => request<Preset[]>("/api/presets");
+
+/**
+ * What the model said it actually did, when it says anything. ACE-Step reports
+ * this on every call; hosted wrappers mostly do not.
+ */
+export interface Detected {
+  bpm?: number;
+  keyScale?: string;
+  timeSignature?: string;
+  durationSec?: number;
+  genres?: string;
+}
+
+export function detectedOf(g: Generation): Detected | null {
+  const d = g.meta?.detected;
+  if (!d || typeof d !== "object") return null;
+  const out = d as Detected;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * Turns detected values into the provider params that would ask for them next
+ * time. The key names are ACE-Step's, which is also the only provider that
+ * reports them.
+ */
+export function detectedToParams(d: Detected): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  if (d.bpm !== undefined) params.bpm = d.bpm;
+  if (d.keyScale) params.key_scale = d.keyScale;
+  if (d.timeSignature) params.time_signature = d.timeSignature;
+  return params;
+}
 export const getUsage = () => request<Usage>("/api/usage");
 
 /**

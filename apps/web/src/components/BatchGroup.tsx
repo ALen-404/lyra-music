@@ -1,6 +1,6 @@
 "use client";
 
-import type { Batch, Generation, Recipe } from "@/lib/api";
+import type { Batch, Detected, Generation, Recipe } from "@/lib/api";
 import { TakeCard } from "./TakeCard";
 
 function relativeTime(iso: string): string {
@@ -24,10 +24,12 @@ export function BatchGroup({
   batch,
   onRollAgain,
   onStartFrom,
+  onPinDetected,
 }: {
   batch: Batch;
   onRollAgain: (from: Generation) => void;
   onStartFrom: (recipe: Recipe) => void;
+  onPinDetected: (d: Detected) => void;
 }) {
   const first = batch.takes[0];
   if (!first) return null;
@@ -55,6 +57,7 @@ export function BatchGroup({
             index={i}
             onRollAgain={onRollAgain}
             onStartFrom={onStartFrom}
+            onPinDetected={onPinDetected}
           />
         ))}
       </div>
