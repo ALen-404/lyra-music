@@ -6,6 +6,8 @@ import {
   detectedOf,
   isTerminal,
   recipeOf,
+  exportTakes,
+  setFavourite,
   streamGeneration,
   type Detected,
   type Generation,
@@ -42,6 +44,7 @@ export function TakeCard({
   const [gen, setGen] = useState(initial);
   const [showRecipe, setShowRecipe] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [starring, setStarring] = useState(false);
 
   useEffect(() => {
     if (isTerminal(gen.status)) return;
@@ -78,6 +81,34 @@ export function TakeCard({
         <span className="font-mono text-xs tabular-nums text-ink-700">
           {String(index + 1).padStart(2, "0")}
         </span>
+        <button
+          type="button"
+          disabled={starring}
+          aria-pressed={gen.favourite}
+          aria-label={gen.favourite ? "Remove from favourites" : "Keep this take"}
+          title={
+            gen.favourite
+              ? "Kept. Pruning will not touch it."
+              : "Keep this one when pruning the rest"
+          }
+          onClick={async () => {
+            setStarring(true);
+            const next = !gen.favourite;
+            // Optimistic: the star should feel instant, and the worst case is
+            // one stale icon that the next load corrects.
+            setGen((p) => ({ ...p, favourite: next }));
+            try {
+              await setFavourite(gen.id, next);
+            } catch {
+              setGen((p) => ({ ...p, favourite: !next }));
+            } finally {
+              setStarring(false);
+            }
+          }}
+          className={`transition ${gen.favourite ? "text-amber-400" : "text-ink-700 hover:text-ink-400"}`}
+        >
+          {gen.favourite ? "★" : "☆"}
+        </button>
         <span
           className={`rounded-full px-2 py-0.5 text-xs font-medium ${
             STATUS_STYLES[gen.status] ?? STATUS_STYLES.queued
@@ -184,6 +215,14 @@ export function TakeCard({
             Download
           </a>
         )}
+        <button
+          type="button"
+          onClick={() => void exportTakes([gen.id])}
+          title="Audio plus a sidecar with the full recipe"
+          className="text-ink-400 underline underline-offset-2 transition hover:text-lyra-300"
+        >
+          Export
+        </button>
         <button
           type="button"
           onClick={() => setShowRecipe((v) => !v)}

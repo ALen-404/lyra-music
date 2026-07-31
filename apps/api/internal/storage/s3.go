@@ -115,3 +115,22 @@ func (s *S3) Open(ctx context.Context, key string) (*Object, error) {
 	}
 	return &Object{Body: obj, Size: info.Size, ContentType: info.ContentType}, nil
 }
+
+func (s *S3) Delete(ctx context.Context, key string) error {
+	err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
+	if err != nil && minio.ToErrorResponse(err).StatusCode != 404 {
+		return fmt.Errorf("delete %q: %w", key, err)
+	}
+	return nil
+}
+
+func (s *S3) UsedBytes(ctx context.Context) (int64, error) {
+	var total int64
+	for obj := range s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Recursive: true}) {
+		if obj.Err != nil {
+			return 0, fmt.Errorf("measure bucket: %w", obj.Err)
+		}
+		total += obj.Size
+	}
+	return total, nil
+}

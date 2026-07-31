@@ -155,6 +155,12 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 
 	report := inspector.Report()
 	if problem := report.Check(req.DurationSec); problem != nil {
+		// The object is already written but the row will never reference it,
+		// so nothing downstream could ever clean it up. Remove it here or it
+		// is orphaned for good.
+		if err := w.Storage.Delete(ctx, key); err != nil {
+			w.Log.Warn("could not remove rejected audio", "key", key, "err", err)
+		}
 		w.rerollForQuality(ctx, g, problem)
 		return
 	}

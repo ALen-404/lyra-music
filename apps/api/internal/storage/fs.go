@@ -122,3 +122,43 @@ func (f *FS) Open(ctx context.Context, key string) (*Object, error) {
 
 	return &Object{Body: file, Size: info.Size(), ContentType: ct}, nil
 }
+
+func (f *FS) Delete(ctx context.Context, key string) error {
+	full, err := f.resolve(key)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(full); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("delete object %q: %w", key, err)
+	}
+	return nil
+}
+
+func (f *FS) UsedBytes(ctx context.Context) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(f.Root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			// A file deleted mid-walk is not a failure of the walk.
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("measure storage: %w", err)
+	}
+	return total, nil
+}
