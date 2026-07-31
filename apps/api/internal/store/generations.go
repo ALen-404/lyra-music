@@ -53,21 +53,26 @@ type Generation struct {
 	QualityRetries int `json:"qualityRetries"`
 	// ErrorHint is derived on read, never stored: improving the mapping should
 	// improve old rows too.
-	ErrorHint string    `json:"errorHint,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ErrorHint string `json:"errorHint,omitempty"`
+	// CostEstimateUSD is what this take was expected to cost when it was
+	// queued. Nil means the price was unknown, which must never be rendered as
+	// zero — "we do not know" and "it is free" are different claims.
+	CostEstimateUSD *float64  `json:"costEstimateUsd,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
 const generationCols = `id, project_id, prompt, lyrics, provider, model, params,
 	status, progress, message, error, audio_key, duration_sec, attempt,
-	seed, parent_id, batch_id, meta, quality_retries, created_at, updated_at`
+	seed, parent_id, batch_id, meta, quality_retries, cost_estimate_usd,
+	created_at, updated_at`
 
 func scanGeneration(row pgx.Row) (*Generation, error) {
 	var g Generation
 	err := row.Scan(&g.ID, &g.ProjectID, &g.Prompt, &g.Lyrics, &g.Provider, &g.Model,
 		&g.Params, &g.Status, &g.Progress, &g.Message, &g.Error, &g.AudioKey,
 		&g.DurationSec, &g.Attempt, &g.Seed, &g.ParentID, &g.BatchID, &g.Meta,
-		&g.QualityRetries, &g.CreatedAt, &g.UpdatedAt)
+		&g.QualityRetries, &g.CostEstimateUSD, &g.CreatedAt, &g.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -90,6 +95,9 @@ type NewGeneration struct {
 	Seed     *int64
 	ParentID *uuid.UUID
 	BatchID  *uuid.UUID
+	// CostEstimateUSD is the catalogue price at the moment of queueing. Nil
+	// when the price is unknown.
+	CostEstimateUSD *float64
 }
 
 // MintSeed returns a fresh seed for a generation.
@@ -122,11 +130,12 @@ func (s *Store) CreateGeneration(ctx context.Context, in NewGeneration) (*Genera
 
 	return scanGeneration(s.Pool.QueryRow(ctx, `
 		insert into generations
-			(project_id, prompt, lyrics, provider, model, params, seed, parent_id, batch_id)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			(project_id, prompt, lyrics, provider, model, params, seed,
+			 parent_id, batch_id, cost_estimate_usd)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		returning `+generationCols,
 		in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw,
-		*seed, in.ParentID, in.BatchID))
+		*seed, in.ParentID, in.BatchID, in.CostEstimateUSD))
 }
 
 // CreateBatch queues count takes of the same recipe. They share a batch_id and
@@ -169,11 +178,12 @@ func (s *Store) CreateBatch(ctx context.Context, in NewGeneration, count int) ([
 
 		g, err := scanGeneration(tx.QueryRow(ctx, `
 			insert into generations
-				(project_id, prompt, lyrics, provider, model, params, seed, parent_id, batch_id)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+				(project_id, prompt, lyrics, provider, model, params, seed,
+				 parent_id, batch_id, cost_estimate_usd)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			returning `+generationCols,
 			in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw,
-			seed, in.ParentID, batchID))
+			seed, in.ParentID, batchID, in.CostEstimateUSD))
 		if err != nil {
 			return nil, err
 		}
@@ -315,4 +325,36 @@ func (s *Store) RequeueForQuality(ctx context.Context, id uuid.UUID, reason stri
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// Usage is spend so far this calendar month, against the operator's own key.
+type Usage struct {
+	Since        time.Time `json:"since"`
+	Takes        int       `json:"takes"`
+	FailedTakes  int       `json:"failedTakes"`
+	EstimatedUSD float64   `json:"estimatedUsd"`
+	// UnpricedTakes is how many runs had no known price. Reporting it keeps
+	// EstimatedUSD from reading as a complete total when it is not.
+	UnpricedTakes int `json:"unpricedTakes"`
+}
+
+// MonthToDateUsage counts every take queued this month, including the failed
+// and the discarded — those are spent money too, and hiding them would make the
+// number comforting rather than true.
+func (s *Store) MonthToDateUsage(ctx context.Context) (*Usage, error) {
+	var u Usage
+	err := s.Pool.QueryRow(ctx, `
+		select date_trunc('month', now()),
+		       count(*),
+		       count(*) filter (where status = $1),
+		       coalesce(sum(cost_estimate_usd), 0),
+		       count(*) filter (where cost_estimate_usd is null)
+		from generations
+		where created_at >= date_trunc('month', now())`,
+		StatusFailed,
+	).Scan(&u.Since, &u.Takes, &u.FailedTakes, &u.EstimatedUSD, &u.UnpricedTakes)
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
 }

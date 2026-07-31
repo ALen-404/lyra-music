@@ -35,6 +35,10 @@ type ReplicateModel struct {
 	MaxSec float64 `json:"maxSec"`
 	// Mapper selects the input-schema translation. See buildInput.
 	Mapper string `json:"mapper"` // "musicgen" | "acestep" | "generic"
+	// CostPerRunUSD is a published list price, not a measurement. Replicate
+	// bills by the second on hardware it chooses, so treat this as the estimate
+	// it is, and override it with LYRA_REPLICATE_MODELS when it drifts.
+	CostPerRunUSD *float64 `json:"costPerRunUsd,omitempty"`
 }
 
 // DefaultReplicateModels is a starting catalog. Replicate model slugs and their
@@ -76,6 +80,7 @@ func (r *Replicate) Models() []Model {
 			ID: m.ID, Label: m.Label, Description: m.Desc,
 			MaxSec:         m.MaxSec,
 			SupportsLyrics: m.Mapper == "acestep",
+			CostPerRunUSD:  m.CostPerRunUSD,
 		})
 	}
 	return out
@@ -140,6 +145,9 @@ type predictionResp struct {
 		Get    string `json:"get"`
 		Cancel string `json:"cancel"`
 	} `json:"urls"`
+	Metrics struct {
+		PredictTime float64 `json:"predict_time"`
+	} `json:"metrics"`
 }
 
 func (r *Replicate) Generate(ctx context.Context, req Request, onProgress func(Progress)) (*Result, error) {
@@ -197,6 +205,11 @@ func (r *Replicate) Generate(ctx context.Context, req Request, onProgress func(P
 			}
 			if req.Seed != nil {
 				res.Meta["requestedSeed"] = *req.Seed
+			}
+			if pred.Metrics.PredictTime > 0 {
+				// The billed quantity is time on hardware, so this is the honest
+				// input to any cost figure — not the list price alone.
+				res.Meta["predictTimeSec"] = pred.Metrics.PredictTime
 			}
 			return res, nil
 		case "failed", "canceled":

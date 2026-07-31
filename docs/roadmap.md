@@ -120,16 +120,29 @@ message says so, because on BYOK a silent retry spends the user's money.
 A visitor with only the offline provider now gets told what it is, what it is
 not, and where to get a token.
 
-**5. Starter presets as data.** Six to eight JSON files in `presets/`, loaded
-from disk at runtime and open to pull requests, carrying only fields both
-providers honour. The default loads silently so the first screen is pre-filled
-and immediately generatable — nobody should have to learn the word "preset" to
-hear a note.
+**5. Starter presets as data.** ✅ **Done.**
 
-**6. Tell the truth before they click.** An estimate above the button ("4 takes ·
-~40s each · ~$0.07"), real per-job cost afterwards, and a month-to-date total
-against the user's own key with failed takes shown as sunk cost. Plus a
-lyrics-length check before generating rather than a truncated song after.
+Six JSON files in `presets/`, read from disk at boot and open to pull requests
+with no Go in them. A malformed file is reported and skipped rather than fatal,
+so one bad contribution cannot stop the API from booting. The default preset
+loads silently, so the first screen is already filled in and immediately
+generatable — nobody has to learn the word "preset" to hear a note.
+
+**6. Tell the truth before they click.** ✅ **Done.**
+
+A line above the button says what the batch will cost before it is clicked. A
+price we do not have is reported as unknown rather than guessed at or shown as
+zero — "we do not know" and "it is free" are different claims, and the offline
+model genuinely is free. The estimate is stored per take at queue time, so a
+later catalogue price change cannot silently rewrite history.
+
+`GET /api/usage` totals the month against the operator's own key, counting
+failed takes as the spent money they are and reporting how many runs had no
+known price, so the total never reads as complete when it is not.
+
+Lyrics are reconciled against the requested length before generating, using a
+deliberately crude three-and-a-half-seconds-per-line heuristic: the point is
+catching "your lyrics are twice your duration", not predicting a performance.
 
 ## Later
 

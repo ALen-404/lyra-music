@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ALen-404/lyra-music/apps/api/internal/events"
+	"github.com/ALen-404/lyra-music/apps/api/internal/presets"
 	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
 	"github.com/ALen-404/lyra-music/apps/api/internal/storage"
 	"github.com/ALen-404/lyra-music/apps/api/internal/store"
@@ -40,6 +41,8 @@ type API struct {
 	Hub      *events.Hub
 	Log      *slog.Logger
 	Origins  []string
+	// Presets are starting points loaded from disk at boot.
+	Presets []presets.Preset
 	// AccessPassword, when non-empty, gates every route behind a shared secret.
 	AccessPassword string
 }
@@ -54,6 +57,8 @@ func (a *API) Router() http.Handler {
 		r.Post("/session", a.session)
 		r.Get("/providers", a.listProviders)
 		r.Get("/providers/{name}/check", a.checkProvider)
+		r.Get("/usage", a.usage)
+		r.Get("/presets", a.listPresets)
 
 		r.Route("/generations", func(r chi.Router) {
 			r.Post("/", a.createGeneration)
@@ -195,16 +200,27 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Price is recorded per take at queue time, so history stays accurate when
+	// a catalogue price later changes.
+	var cost *float64
+	for _, m := range p.Models() {
+		if m.ID == body.Model {
+			cost = m.CostPerRunUSD
+			break
+		}
+	}
+
 	takes, err := a.Store.CreateBatch(r.Context(), store.NewGeneration{
-		ProjectID:   body.ProjectID,
-		Prompt:      body.Prompt,
-		Lyrics:      body.Lyrics,
-		Provider:    body.Provider,
-		Model:       body.Model,
-		DurationSec: body.DurationSec,
-		Params:      body.Params,
-		Seed:        body.Seed,
-		ParentID:    body.ParentID,
+		ProjectID:       body.ProjectID,
+		Prompt:          body.Prompt,
+		Lyrics:          body.Lyrics,
+		Provider:        body.Provider,
+		Model:           body.Model,
+		DurationSec:     body.DurationSec,
+		Params:          body.Params,
+		Seed:            body.Seed,
+		ParentID:        body.ParentID,
+		CostEstimateUSD: cost,
 	}, body.Count)
 	if err != nil {
 		a.Log.Error("create generation", "err", err)
@@ -215,6 +231,28 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 	// Always an array, even for one take: a caller that handles a batch handles
 	// a single take for free, and the reverse is where clients grow special cases.
 	writeJSON(w, http.StatusAccepted, takes)
+}
+
+func (a *API) listPresets(w http.ResponseWriter, r *http.Request) {
+	// Never null: the client should be able to map over this without a guard.
+	if a.Presets == nil {
+		writeJSON(w, http.StatusOK, []presets.Preset{})
+		return
+	}
+	writeJSON(w, http.StatusOK, a.Presets)
+}
+
+// usage reports spend so far this month against the operator's own provider
+// key. Lyra cannot enforce a cap — Replicate exposes no quota or spend
+// endpoint — so the least it can do is show the number.
+func (a *API) usage(w http.ResponseWriter, r *http.Request) {
+	u, err := a.Store.MonthToDateUsage(r.Context())
+	if err != nil {
+		a.Log.Error("usage", "err", err)
+		writeErr(w, http.StatusInternalServerError, "could not total usage")
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
 }
 
 func (a *API) listGenerations(w http.ResponseWriter, r *http.Request) {

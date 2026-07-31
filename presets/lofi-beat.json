@@ -1,0 +1,8 @@
+{
+  "id": "lofi-beat",
+  "label": "Lo-fi beat",
+  "description": "Warm, slow, unhurried. The safest place to start.",
+  "prompt": "lo-fi hip hop, warm rhodes piano, soft vinyl crackle, mellow swung drums, upright bass, 78 bpm, nostalgic and unhurried",
+  "durationSec": 30,
+  "default": true
+}
