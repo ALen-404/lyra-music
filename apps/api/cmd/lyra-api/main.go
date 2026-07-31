@@ -57,12 +57,11 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("database ready")
 
-	blobs, err := storage.New(boot, cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey,
-		cfg.S3Bucket, cfg.S3UseSSL)
+	blobs, err := openStorage(boot, cfg)
 	if err != nil {
 		return err
 	}
-	log.Info("object storage ready", "bucket", cfg.S3Bucket)
+	log.Info("storage ready", "backend", blobs.Describe())
 
 	// Order matters: the frontend defaults to the first entry in the catalog, so
 	// real providers come first and the offline mock is the fallback.
@@ -103,7 +102,10 @@ func run(log *slog.Logger) error {
 
 	api := &httpapi.API{
 		Store: st, Storage: blobs, Registry: registry, Hub: hub,
-		Log: log, Origins: cfg.CORSOrigins,
+		Log: log, Origins: cfg.CORSOrigins, AccessPassword: cfg.AccessPassword,
+	}
+	if cfg.AccessPassword == "" && cfg.Loopback() {
+		log.Info("no access password set; listening on loopback only")
 	}
 	srv := &http.Server{
 		Addr:    cfg.Addr,
@@ -130,4 +132,19 @@ func run(log *slog.Logger) error {
 	wg.Wait()
 	log.Info("shutdown complete")
 	return nil
+}
+
+// openStorage builds the configured backend. Filesystem is the default because
+// it needs nothing installed; S3 is for deployments that have outgrown a disk.
+func openStorage(ctx context.Context, cfg *config.Config) (storage.Backend, error) {
+	if cfg.Storage == config.StorageS3 {
+		return storage.NewS3(ctx, storage.S3Config{
+			Endpoint:  cfg.S3Endpoint,
+			AccessKey: cfg.S3AccessKey,
+			SecretKey: cfg.S3SecretKey,
+			Bucket:    cfg.S3Bucket,
+			UseSSL:    cfg.S3UseSSL,
+		})
+	}
+	return storage.NewFS(cfg.DataDir)
 }

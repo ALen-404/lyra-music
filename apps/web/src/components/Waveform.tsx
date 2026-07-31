@@ -42,6 +42,9 @@ export function Waveform({ url }: { url: string }) {
       const ws = WaveSurferCtor.create({
         container,
         url,
+        // Audio is fetched from the API origin, which may require the session
+        // cookie; without this the waveform silently fails when a password is set.
+        fetchParams: { credentials: "include" },
         height: 64,
         waveColor: "oklch(0.45 0.06 305)",
         progressColor: "oklch(0.75 0.16 305)",

@@ -1,5 +1,13 @@
 x-restart: &restart unless-stopped
 
+# Ports bind to 127.0.0.1 by default. The API holds a provider token that bills
+# you per request, and until v0.2 this file published every service on all
+# interfaces with no authentication — which on any host with a public address is
+# an open endpoint that spends your money.
+#
+# To reach Lyra from another machine, set LYRA_BIND=0.0.0.0 *and* set
+# LYRA_ACCESS_PASSWORD. The API refuses to start off-loopback without one.
+
 services:
   postgres:
     image: postgres:17.6-alpine
@@ -9,39 +17,13 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lyra}
       POSTGRES_DB: lyra
     ports:
-      # Published so the API can run on the host during development. Override
-      # POSTGRES_PORT if 5432 is already taken on your machine.
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Published for host-side development. Override POSTGRES_PORT if 5432 is
+      # already taken on your machine.
+      - "${LYRA_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U lyra -d lyra"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  minio:
-    # Pinned rather than :latest so a self-host that worked yesterday still
-    # works tomorrow. Bump deliberately.
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
-    restart: *restart
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-lyraminio}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-lyraminio}
-    ports:
-      # 9000 is the S3 API, published so the host can run the API outside
-      # Compose during development. 9001 is the console — handy for confirming
-      # objects actually landed.
-      # Override these if you already run MinIO locally: a native MinIO bound
-      # to 127.0.0.1:9000 silently shadows this container, because macOS
-      # resolves "localhost" to ::1 before the Docker wildcard bind.
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
-    volumes:
-      - miniodata:/data
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -52,38 +34,73 @@ services:
     restart: *restart
     depends_on:
       postgres: { condition: service_healthy }
-      minio: { condition: service_healthy }
     environment:
       LYRA_ROLE: all
+      # Inside the container the API must listen on all interfaces; what makes
+      # it private is the host-side port binding above.
       LYRA_ADDR: ":8080"
+      LYRA_ALLOW_UNAUTHENTICATED: "true"
       DATABASE_URL: postgres://lyra:${POSTGRES_PASSWORD:-lyra}@postgres:5432/lyra?sslmode=disable
-      LYRA_CORS_ORIGINS: http://localhost:3000
-      S3_ENDPOINT: minio:9000
-      S3_BUCKET: lyra
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-lyraminio}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:-lyraminio}
-      S3_USE_SSL: "false"
+      LYRA_CORS_ORIGINS: ${LYRA_CORS_ORIGINS:-http://localhost:3000}
+      LYRA_ACCESS_PASSWORD: ${LYRA_ACCESS_PASSWORD:-}
+      # Filesystem storage by default: no extra service, no credentials.
+      LYRA_STORAGE: ${LYRA_STORAGE:-fs}
+      LYRA_DATA_DIR: /data/audio
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-lyra}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      S3_USE_SSL: ${S3_USE_SSL:-false}
       # Bring your own key. Without it the API still boots and the UI explains
       # what is missing, rather than failing at startup.
       REPLICATE_API_TOKEN: ${REPLICATE_API_TOKEN:-}
       LYRA_WORKER_CONCURRENCY: ${LYRA_WORKER_CONCURRENCY:-4}
+    volumes:
+      - audio:/data/audio
     ports:
-      - "8080:8080"
+      - "${LYRA_BIND:-127.0.0.1}:${LYRA_API_PORT:-8080}:8080"
 
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-      args:
-        # Baked in at build time: this is the URL the browser uses, not the
-        # Compose-internal hostname.
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
     restart: *restart
     depends_on:
       - api
+    environment:
+      # Read at request time, not baked in at build time, so the same image can
+      # sit behind any reverse proxy without being rebuilt.
+      LYRA_API_URL: ${LYRA_API_URL:-http://localhost:8080}
     ports:
-      - "3000:3000"
+      - "${LYRA_BIND:-127.0.0.1}:${LYRA_WEB_PORT:-3000}:3000"
+
+  # Optional. Only for LYRA_STORAGE=s3 without an external bucket:
+  #   docker compose --profile s3 up
+  # The MinIO server repository is archived and AGPL-3.0, which is why it is no
+  # longer part of the default stack. See docs/adr/0006.
+  minio:
+    profiles: ["s3"]
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    restart: *restart
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-lyraminio}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-lyraminio}
+    ports:
+      # A native MinIO on 127.0.0.1:9000 silently shadows this container, since
+      # macOS resolves "localhost" to ::1 before Docker's bind. Override the
+      # ports if you already run one.
+      - "${LYRA_BIND:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      - "${LYRA_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
 volumes:
   pgdata:
+  audio:
   miniodata:

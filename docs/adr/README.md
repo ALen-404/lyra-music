@@ -21,4 +21,4 @@ to reflect the design.
 | [0003](0003-proxy-audio-not-presigned-urls.md) | The API streams audio instead of handing out presigned URLs | Accepted |
 | [0004](0004-provider-is-the-core-abstraction.md) | The provider interface is the thing the project is built around | Accepted |
 | [0005](0005-target-user.md) | We build for the musically naive, technically capable user | Accepted |
-| [0006](0006-filesystem-default-storage.md) | Filesystem is the default storage backend; S3 becomes optional | Accepted, not implemented |
+| [0006](0006-filesystem-default-storage.md) | Filesystem is the default storage backend; S3 becomes optional | Accepted |

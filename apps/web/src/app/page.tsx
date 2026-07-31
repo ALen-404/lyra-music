@@ -6,11 +6,13 @@ import {
   getCatalog,
   groupIntoBatches,
   listGenerations,
+  UnauthorizedError,
   type CatalogEntry,
   type Generation,
   type Recipe,
 } from "@/lib/api";
 import { BatchGroup } from "@/components/BatchGroup";
+import { PasswordGate } from "@/components/PasswordGate";
 
 const TAKE_COUNTS = [1, 2, 4];
 
@@ -18,6 +20,7 @@ export default function Home() {
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
   const [history, setHistory] = useState<Generation[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
 
   const [prompt, setPrompt] = useState("");
   const [lyrics, setLyrics] = useState("");
@@ -26,6 +29,8 @@ export default function Home() {
   const [count, setCount] = useState(2);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     void (async () => {
@@ -36,17 +41,22 @@ export default function Home() {
         ]);
         setCatalog(entries);
         setHistory(past);
+        setLocked(false);
         const first = entries[0];
         if (first?.models[0]) {
           setSelected(`${first.provider}:${first.models[0].id}`);
         }
       } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          setLocked(true);
+          return;
+        }
         setLoadError(
           err instanceof Error ? err.message : "could not reach the Lyra API",
         );
       }
     })();
-  }, []);
+  }, [reloadKey]);
 
   // "provider:model" is flattened into one <select> so the two cannot drift
   // apart in local state.
@@ -71,6 +81,10 @@ export default function Home() {
       const takes = await createGeneration(input);
       setHistory((prev) => [...takes, ...prev]);
     } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setLocked(true);
+        return;
+      }
       setSubmitError(err instanceof Error ? err.message : "generation failed");
     } finally {
       setSubmitting(false);
@@ -118,6 +132,10 @@ export default function Home() {
   }
 
   const noProviders = catalog !== null && catalog.length === 0;
+
+  if (locked) {
+    return <PasswordGate onUnlocked={() => setReloadKey((k) => k + 1)} />;
+  }
 
   return (
     <main className="mx-auto w-full max-w-3xl px-5 py-12 sm:py-16">

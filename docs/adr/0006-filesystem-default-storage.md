@@ -1,6 +1,6 @@
 # 0006. Filesystem is the default storage backend; S3 becomes optional
 
-- **Status:** Accepted, not implemented
+- **Status:** Accepted
 - **Date:** 2026-07-30
 
 ## Context
@@ -41,5 +41,9 @@ their own MinIO keeps working with no code change.
   with an environment variable.
 - Storage now has two implementations to keep honest. The interface is small
   (`Put`, `Open`), which is what makes that acceptable.
-- Not yet implemented. Until it is, MinIO remains required and the compose file
-  still runs it.
+- Implemented in v0.2. `LYRA_STORAGE` selects the backend (`fs` by default,
+  `s3` opt-in) and the MinIO service moved behind a Compose profile, so
+  `docker compose up` no longer starts it at all.
+- The filesystem backend writes to a temporary file and renames it, so a crash
+  mid-write cannot leave a truncated object that later looks like a successful
+  generation.

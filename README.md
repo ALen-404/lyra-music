@@ -42,23 +42,23 @@ For real music, put a [Replicate token](https://replicate.com/account/api-tokens
 in `.env` and restart. Generation is billed to *your* provider account; Lyra
 never proxies credentials or takes a cut.
 
-Four containers: Postgres, MinIO, the Go control plane, and the Next.js frontend.
-No Redis, no Python, no GPU.
+Three containers: Postgres, the Go control plane, and the Next.js frontend. Audio
+goes to a volume on disk. No Redis, no Python, no object store, no GPU.
 
-> **Port conflicts.** If you already run Postgres or MinIO locally, set
-> `POSTGRES_PORT` / `MINIO_PORT` in `.env`. A native MinIO on `127.0.0.1:9000` is
-> especially nasty: macOS resolves `localhost` to `::1` before Docker's wildcard
-> bind, so the container gets silently shadowed and every S3 call fails with a
-> confusing IAM error.
+Outgrown a single disk? `LYRA_STORAGE=s3` points at AWS, R2, B2, or your own
+bucket, and `docker compose --profile s3 up` starts a local MinIO if you want one.
 
-> [!WARNING]
-> **Do not expose this to the internet yet.** The default Compose file publishes
-> every service on all interfaces with no authentication, while the API holds an
-> API token that bills you per request. On a laptop behind NAT that is mostly
-> academic; on a VPS it is an open endpoint that spends your money. Bind the
-> published ports to `127.0.0.1:` first, and read [SECURITY.md](SECURITY.md) —
-> it explains the exposure, how to protect yourself in a minute, and what we are
-> doing about it.
+> **Port conflicts.** If something already listens on 5432, 8080, or 3000, set
+> `POSTGRES_PORT`, `LYRA_API_PORT`, or `LYRA_WEB_PORT` in `.env`. Be aware that a
+> native service on `127.0.0.1` silently shadows the container: macOS resolves
+> `localhost` to `::1` before Docker's bind, and the resulting errors look like
+> application bugs rather than a port clash.
+
+> **Private by default.** Every port binds to `127.0.0.1`, so this is reachable
+> only from the machine it runs on. To open it up you must set both
+> `LYRA_BIND=0.0.0.0` and `LYRA_ACCESS_PASSWORD` — the API refuses to start
+> exposed without a password, because it holds a token that bills you per
+> request. See [SECURITY.md](SECURITY.md).
 
 ## Architecture
 
@@ -97,12 +97,11 @@ else in the codebase changes.
 Infrastructure in Docker, apps on the host:
 
 ```bash
-docker compose up -d postgres minio
+docker compose up -d postgres
 ```
 
 ```bash
 cd apps/api && DATABASE_URL='postgres://lyra:lyra@127.0.0.1:5432/lyra?sslmode=disable' \
-  S3_ENDPOINT=127.0.0.1:9000 S3_ACCESS_KEY=lyraminio S3_SECRET_KEY=lyraminio \
   REPLICATE_API_TOKEN=... go run ./cmd/lyra-api
 ```
 
@@ -119,6 +118,7 @@ Migrations run automatically on API startup — there is no separate migrate ste
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/health` | Liveness plus a database ping |
+| `GET` `POST` | `/api/session` | Whether a password is required; exchange one for a cookie |
 | `GET` | `/api/providers` | Configured providers and their models |
 | `POST` | `/api/generations` | Queue a generation |
 | `GET` | `/api/generations` | History |

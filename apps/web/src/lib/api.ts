@@ -6,8 +6,29 @@
  * means changing the other.
  */
 
+declare global {
+  interface Window {
+    __LYRA_API_URL__?: string;
+  }
+}
+
+/**
+ * Where the API lives. Injected per request by the root layout, so the same
+ * build works behind any reverse proxy; the build-time value is only a fallback
+ * for `next dev` and for anyone still setting NEXT_PUBLIC_API_URL.
+ */
 export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+  (typeof window !== "undefined" && window.__LYRA_API_URL__) ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8080";
+
+/** Thrown when the server has a password set and this browser has not used it. */
+export class UnauthorizedError extends Error {
+  constructor() {
+    super("this Lyra requires a password");
+    this.name = "UnauthorizedError";
+  }
+}
 
 export type GenerationStatus =
   | "queued"
@@ -74,8 +95,12 @@ export const isTerminal = (s: GenerationStatus) =>
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
+    // The session cookie is set by a different origin from the page, so it only
+    // travels when credentials are explicitly included.
+    credentials: "include",
     headers: { "Content-Type": "application/json", ...init?.headers },
   });
+  if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) {
     // The API always answers errors as {"error": "..."}, but a proxy or a crash
     // can produce something else — fall back to the status line.
@@ -173,6 +198,19 @@ export function groupIntoBatches(gens: Generation[]): Batch[] {
 
 export const audioUrl = (id: string) => `${API_URL}/api/generations/${id}/audio`;
 
+export interface SessionState {
+  required: boolean;
+  authenticated: boolean;
+}
+
+export const getSession = () => request<SessionState>("/api/session");
+
+export const logIn = (password: string) =>
+  request<{ authenticated: boolean }>("/api/session", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+
 /**
  * Subscribes to a generation's progress. The stream closes itself once the
  * generation reaches a terminal state; the returned function cancels early.
@@ -182,7 +220,9 @@ export function streamGeneration(
   onEvent: (e: ProgressEvent) => void,
   onError?: (err: Error) => void,
 ): () => void {
-  const source = new EventSource(`${API_URL}/api/generations/${id}/events`);
+  const source = new EventSource(`${API_URL}/api/generations/${id}/events`, {
+    withCredentials: true,
+  });
 
   source.addEventListener("progress", (ev) => {
     try {

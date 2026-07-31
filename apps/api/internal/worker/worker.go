@@ -33,7 +33,7 @@ const (
 
 type Worker struct {
 	Store       *store.Store
-	Storage     *storage.Storage
+	Storage     storage.Backend
 	Registry    *provider.Registry
 	Log         *slog.Logger
 	Concurrency int

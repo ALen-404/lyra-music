@@ -72,16 +72,28 @@ local ACE-Step `use_cot_caption` defaults to true, meaning a planner rewrites th
 caption on every run. The honest promise is "same starting point, one axis
 moved".
 
-**3. Close the exposure; un-rot storage and distribution.** Bind to `127.0.0.1`
-by default with an explicit opt-in for LAN. Refuse to boot on example
-credentials with a non-loopback bind. Add one optional shared password gating
-`/api/*`. Add a filesystem storage backend and make it the default
-([ADR 0006](adr/0006-filesystem-default-storage.md)). Publish pinned images so
-self-hosters pull instead of compiling, and read the browser's API base at
-runtime rather than baking it in at build time.
+**3. Close the exposure; un-rot storage and distribution.** ✅ **Done.**
 
-See [SECURITY.md](../SECURITY.md) — parts of this are a live problem, not a
-future improvement.
+Every published port binds to `127.0.0.1`. The API refuses to start when it is
+listening off-loopback with no password, and refuses again if any credential is
+still the literal from `.env.example`; both refusals name the variable and the
+fix. `LYRA_ACCESS_PASSWORD` gates every route behind one shared secret compared
+in constant time, with an HttpOnly `SameSite=Lax` cookie so `<audio>` and SSE
+keep working and a `Bearer` header for scripts.
+
+Storage is an interface with two backends. The filesystem is the default and
+writes via a temporary file and rename, so a crash cannot leave a truncated
+object that later looks like a success. S3 is opt-in, and MinIO moved behind a
+Compose profile — the default stack no longer runs an archived AGPL server.
+
+The browser's API base is read per request from `LYRA_API_URL` instead of being
+baked in at build time, so one image works behind any reverse proxy.
+
+A `release` workflow publishes multi-arch images to GHCR on a tag, and a `ci`
+workflow runs gofmt, vet, build, typecheck, `docker compose config`, and a smoke
+test that generates a take through the offline provider and asserts the bytes
+are a real WAV — then asserts that the API refuses to boot while publicly bound
+without a password.
 
 **4. Honest failures.** Validate the API key against `GET /v1/account` when it is
 saved. Map upstream status and error codes to one sentence and one action, with
