@@ -15,15 +15,13 @@ COPY --from=deps /repo/node_modules ./node_modules
 COPY --from=deps /repo/apps/web/node_modules ./apps/web/node_modules
 COPY . .
 
-# Next.js inlines NEXT_PUBLIC_* at build time, so the browser-facing API URL
-# must be known here — it cannot be injected at container start.
-ARG NEXT_PUBLIC_API_URL=http://localhost:8080
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+# No build-time API URL: the root layout reads LYRA_API_URL per request and
+# injects it into the page, so one image works behind any reverse proxy.
 RUN pnpm --filter @lyra/web build
 
 FROM node:22-alpine AS runtime
 WORKDIR /app
-ENV NODE_ENV=production PORT=3000
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
 
 # `output: "standalone"` emits a self-contained server plus only the traced
 # dependencies, so node_modules never has to be copied wholesale.

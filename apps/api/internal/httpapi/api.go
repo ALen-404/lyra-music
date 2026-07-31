@@ -33,19 +33,23 @@ const maxTakes = 8
 
 type API struct {
 	Store    *store.Store
-	Storage  *storage.Storage
+	Storage  storage.Backend
 	Registry *provider.Registry
 	Hub      *events.Hub
 	Log      *slog.Logger
 	Origins  []string
+	// AccessPassword, when non-empty, gates every route behind a shared secret.
+	AccessPassword string
 }
 
 func (a *API) Router() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.Recoverer, a.cors)
+	r.Use(middleware.RequestID, middleware.Recoverer, a.cors, a.requireAccess)
 
 	r.Route("/api", func(r chi.Router) {
 		r.Get("/health", a.health)
+		r.Get("/session", a.session)
+		r.Post("/session", a.session)
 		r.Get("/providers", a.listProviders)
 
 		r.Route("/generations", func(r chi.Router) {
@@ -198,7 +202,11 @@ func (a *API) getAudio(w http.ResponseWriter, r *http.Request) {
 	obj, err := a.Storage.Open(r.Context(), *g.AudioKey)
 	if err != nil {
 		a.Log.Error("open audio", "id", g.ID, "key", *g.AudioKey, "err", err)
-		writeErr(w, http.StatusNotFound, "audio object is missing")
+		if errors.Is(err, storage.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "audio object is missing from storage")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "could not read audio")
 		return
 	}
 	defer obj.Body.Close()
@@ -249,7 +257,11 @@ func (a *API) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			// The frontend is a different origin from the API, so the session
+			// cookie only travels if credentials are explicitly allowed. This is
+			// safe because the origin list is an allowlist, never "*".
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

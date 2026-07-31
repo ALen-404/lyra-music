@@ -51,8 +51,8 @@ Following one generation from click to playback touches nearly every component:
    the subscribe would be lost, and a generation that finished in that window
    would hang the client forever — [`httpapi/sse.go`](../apps/api/internal/httpapi/sse.go).
 
-7. **Audio is uploaded** under `generations/{id}.{ext}` and the row flips to
-   `succeeded`.
+7. **Audio is stored** under `generations/{id}.{ext}` — on disk by default, in a
+   bucket when `LYRA_STORAGE=s3` — and the row flips to `succeeded`.
 
 8. **The browser fetches** `GET /api/generations/{id}/audio`, which streams from
    object storage through the API — see [ADR 0003](adr/0003-proxy-audio-not-presigned-urls.md)
@@ -99,10 +99,12 @@ Next.js 15 App Router, TypeScript, Tailwind v4. The pieces worth knowing:
 - [`lib/api.ts`](../apps/web/src/lib/api.ts) — the typed client. Its types mirror
   the Go structs by hand; there is no generated contract yet, so changing one
   side means changing the other.
-- [`components/GenerationCard.tsx`](../apps/web/src/components/GenerationCard.tsx)
-  — opens an SSE stream only for generations that are not finished, and closes it
-  when they settle. A long history costs one connection per in-flight item, not
-  per row.
+- [`components/BatchGroup.tsx`](../apps/web/src/components/BatchGroup.tsx) —
+  takes requested together, under the prompt that produced them.
+- [`components/TakeCard.tsx`](../apps/web/src/components/TakeCard.tsx) — one
+  take, its seed and recipe, and the two verbs. Opens an SSE stream only while
+  the take is unfinished and closes it when it settles, so a long history costs
+  one connection per in-flight take rather than one per row.
 - [`components/Waveform.tsx`](../apps/web/src/components/Waveform.tsx) —
   wavesurfer.js, imported dynamically inside the effect because it touches the
   DOM and `AudioContext` on construction. A static import breaks the server
@@ -118,10 +120,11 @@ mention:
 - **`LYRA_ROLE`** — `all`, `api`, or `worker`. One binary, so a single-box
   self-host runs one container and a scaled deployment runs the same image twice
   with different values.
-- **`NEXT_PUBLIC_API_URL`** — inlined by Next.js at **build** time, so it must be
-  the URL the *browser* uses, not the Compose-internal hostname, and it cannot be
-  changed by restarting the container. Moving this to a runtime lookup is on the
-  roadmap.
+- **`LYRA_API_URL`** — the URL the *browser* uses to reach the API, not the
+  Compose-internal hostname. Read per request by the root layout and injected
+  into the page, so changing it needs a restart rather than a rebuild.
+- **`LYRA_BIND` / `LYRA_ACCESS_PASSWORD`** — exposure is opt-in and the API
+  enforces it. See [SECURITY.md](../SECURITY.md).
 
 ## Where to look when it breaks
 
@@ -131,5 +134,7 @@ mention:
 | Generation stuck in `running` | Worker died; the reaper recovers it within a minute plus the lease |
 | Progress bar never moves | The notify listener — check for "notify listener dropped" in logs |
 | Audio 404s after success | Object store credentials, or a bucket that was recreated under the API |
-| API cannot reach Postgres or storage | Port conflicts. Prefer `127.0.0.1` over `localhost`: macOS resolves `localhost` to `::1` first, so a native service can shadow the container |
+| API cannot reach Postgres | Port conflicts. Prefer `127.0.0.1` over `localhost`: macOS resolves `localhost` to `::1` first, so a native service can shadow the container |
+| API refuses to start | Read the message: it is either an off-loopback bind with no password, or a credential still set to the `.env.example` literal |
+| Everything returns 401 | `LYRA_ACCESS_PASSWORD` is set; the browser needs to log in, scripts need `Authorization: Bearer` |
 | Waveform appears blank | It is probably rendering — wavesurfer draws inside a shadow root |

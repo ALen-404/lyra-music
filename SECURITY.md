@@ -21,51 +21,47 @@ lands on someone else and the abuse looks like ordinary traffic.
 Generated audio, prompts, and lyrics are also readable by anyone who can reach
 the API.
 
-## Known weakness in the default configuration
+## How access is controlled
 
-**This applies to the current release. It is not fixed yet.**
+**Private by default.** Every published port binds to `127.0.0.1`, so a fresh
+`docker compose up` is reachable only from the machine it runs on. That is what
+makes shipping without authentication defensible: there is nothing to
+authenticate to.
 
-`docker-compose.yml` publishes the API on `8080`, the frontend on `3000`, and
-Postgres and MinIO on their own ports, all bound to **all interfaces**, with **no
-authentication of any kind on any endpoint**. `.env.example` ships working
-credentials as literals (`POSTGRES_PASSWORD=lyra`, `S3_SECRET_KEY=lyraminio`), so
-the insecure values are the ones people actually run.
+**Exposure requires a deliberate choice, and the API enforces it.** Setting
+`LYRA_BIND=0.0.0.0` alone is not enough — the API refuses to start if it is
+listening off-loopback with no `LYRA_ACCESS_PASSWORD`, and refuses again if any
+credential is still the literal value shipped in `.env.example`. Both refusals
+name the variable and the fix. `LYRA_ALLOW_UNAUTHENTICATED=true` overrides the
+first, and exists for the real case of something in front already handling
+authentication.
 
-On a laptop behind NAT this is mostly academic. On a VPS, a cloud VM, or any host
-with a public address, `docker compose up` exposes an unauthenticated endpoint
-that spends your Replicate balance.
+**`LYRA_ACCESS_PASSWORD` is one shared secret**, checked with a constant-time
+comparison, gating every route except `/api/health` and `/api/session`. A
+successful login sets an HttpOnly `SameSite=Lax` cookie; `Authorization: Bearer
+<password>` is also accepted so scripts do not need a cookie jar. The cookie is
+what lets `<audio>` and the SSE stream keep working, since neither can send a
+header.
 
-### Protect yourself now
+`Secure` is not set on the cookie, because a self-host on `http://localhost`
+would then reject it. A deployment on a real domain belongs behind a TLS proxy,
+which is where that flag should be added.
 
-Until the fix ships, do one of these before running Lyra anywhere reachable:
+Deliberately **not** built: a user table, roles, or per-user quotas. For a
+project this size an account system is the largest lasting attack surface
+available, and the per-user spend cap that would justify one cannot be built
+against a provider that exposes no quota or spend endpoint. Multi-user
+deployments belong behind a reverse proxy, which is the standard self-hosted
+answer.
 
-**Bind to loopback.** In `docker-compose.yml`, prefix each published port with
-`127.0.0.1:` — `"127.0.0.1:8080:8080"` instead of `"8080:8080"`. Do this for
-every service. This is the single most effective step and takes a minute.
+### Still your responsibility
 
-**Change the credentials.** Do not deploy the values from `.env.example`.
+**Set a spending limit with your provider.** Lyra shows what a run costs but
+cannot cap it — Replicate has no spend API — so the ceiling has to live on their
+side.
 
-**Put authentication in front of it.** If you need access beyond localhost, run
-Lyra behind a reverse proxy that enforces auth, or reach it over a private
-network such as Tailscale or WireGuard. Do not publish it directly.
-
-**Watch your provider spend.** Set a spending limit in your Replicate account.
-Lyra cannot enforce one for you — Replicate exposes no quota or spend API — so
-the limit has to live on their side.
-
-### What we are doing about it
-
-Roadmap item 3 for v0.2, in priority order: bind to `127.0.0.1` by default with
-`LYRA_BIND=0.0.0.0` as a deliberate opt-in; refuse to boot when the example
-credentials are still in use and the bind is not loopback; and add one optional
-`LYRA_ACCESS_PASSWORD` gating `/api/*` behind a middleware, with an HttpOnly
-SameSite cookie so SSE and audio playback keep working.
-
-Deliberately **not** planned: a user table, roles, or per-user quotas. For a
-project this size an account system is the largest lasting attack surface we
-could adopt, and the per-user spend cap that would justify it cannot be built
-against a provider with no spend API. Multi-user deployments should use a reverse
-proxy, which is the standard self-hosted answer.
+**Use TLS if you expose it.** Lyra speaks plain HTTP. Terminate TLS in front of
+it, or reach it over Tailscale or WireGuard.
 
 ## Design notes that are load-bearing for security
 
@@ -89,9 +85,11 @@ Apache-2.0. Direct dependencies are few and deliberately boring: `chi`, `pgx`,
 the web side.
 
 `minio-go/v7` is the Apache-2.0 **client** library and is unrelated to the MinIO
-**server**, whose repository is archived and AGPL-3.0. The server is being
-removed from the default stack ([ADR 0006](docs/adr/0006-filesystem-default-storage.md));
-the client library stays.
+**server**, whose repository is archived and AGPL-3.0. The server is no longer
+part of the default stack — storage defaults to the filesystem and MinIO now
+sits behind an opt-in Compose profile
+([ADR 0006](docs/adr/0006-filesystem-default-storage.md)). The client library
+stays, and is only used on the optional S3 path.
 
 Container images in `docker-compose.yml` are pinned to explicit versions rather
 than `latest`, so a self-host that worked yesterday still works tomorrow.

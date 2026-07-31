@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -20,18 +21,41 @@ const (
 	RoleWorker Role = "worker"
 )
 
+// StorageKind selects a storage backend.
+type StorageKind string
+
+const (
+	StorageFS StorageKind = "fs"
+	StorageS3 StorageKind = "s3"
+)
+
+// exampleSecrets are the literals shipped in .env.example. Booting with one of
+// them on a publicly reachable bind is the configuration that gets an API token
+// spent by strangers, so it is refused rather than warned about.
+var exampleSecrets = map[string]string{
+	"POSTGRES_PASSWORD": "lyra",
+	"S3_ACCESS_KEY":     "lyraminio",
+	"S3_SECRET_KEY":     "lyraminio",
+}
+
 type Config struct {
 	Role        Role
 	Addr        string
 	DatabaseURL string
 	CORSOrigins []string
 
+	// AccessPassword, when set, gates every /api route behind a shared secret.
+	// Empty means no authentication, which is only safe on a loopback bind.
+	AccessPassword string
+
+	Storage StorageKind
+	DataDir string
+
 	S3Endpoint  string
 	S3Bucket    string
 	S3AccessKey string
 	S3SecretKey string
 	S3UseSSL    bool
-	S3PublicURL string // base URL browsers use to fetch objects
 
 	ReplicateToken  string
 	ReplicateModels []provider.ReplicateModel
@@ -43,15 +67,17 @@ type Config struct {
 func Load() (*Config, error) {
 	c := &Config{
 		Role:              Role(env("LYRA_ROLE", "all")),
-		Addr:              env("LYRA_ADDR", ":8080"),
+		Addr:              env("LYRA_ADDR", "127.0.0.1:8080"),
 		DatabaseURL:       env("DATABASE_URL", ""),
 		CORSOrigins:       splitCSV(env("LYRA_CORS_ORIGINS", "http://localhost:3000")),
-		S3Endpoint:        env("S3_ENDPOINT", "localhost:9000"),
+		AccessPassword:    env("LYRA_ACCESS_PASSWORD", ""),
+		Storage:           StorageKind(env("LYRA_STORAGE", string(StorageFS))),
+		DataDir:           env("LYRA_DATA_DIR", "./data/audio"),
+		S3Endpoint:        env("S3_ENDPOINT", ""),
 		S3Bucket:          env("S3_BUCKET", "lyra"),
 		S3AccessKey:       env("S3_ACCESS_KEY", ""),
 		S3SecretKey:       env("S3_SECRET_KEY", ""),
 		S3UseSSL:          envBool("S3_USE_SSL", false),
-		S3PublicURL:       env("S3_PUBLIC_URL", "http://localhost:9000"),
 		ReplicateToken:    env("REPLICATE_API_TOKEN", ""),
 		WorkerConcurrency: envInt("LYRA_WORKER_CONCURRENCY", 4),
 		MaxAttempts:       envInt("LYRA_MAX_ATTEMPTS", 3),
@@ -65,16 +91,78 @@ func Load() (*Config, error) {
 	default:
 		return nil, fmt.Errorf("LYRA_ROLE must be all, api, or worker (got %q)", c.Role)
 	}
+	switch c.Storage {
+	case StorageFS:
+	case StorageS3:
+		if c.S3Endpoint == "" {
+			return nil, fmt.Errorf("S3_ENDPOINT is required when LYRA_STORAGE=s3")
+		}
+	default:
+		return nil, fmt.Errorf("LYRA_STORAGE must be fs or s3 (got %q)", c.Storage)
+	}
 
-	// Optional catalog override so operators can add or re-pin Replicate models
-	// without rebuilding the image.
+	// Optional catalogue override so operators can add or re-pin Replicate
+	// models without rebuilding the image.
 	if raw := env("LYRA_REPLICATE_MODELS", ""); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &c.ReplicateModels); err != nil {
 			return nil, fmt.Errorf("LYRA_REPLICATE_MODELS is not valid JSON: %w", err)
 		}
 	}
 
+	if err := c.checkExposure(); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// Loopback reports whether the listen address is reachable only from this host.
+func (c *Config) Loopback() bool {
+	host, _, err := net.SplitHostPort(c.Addr)
+	if err != nil {
+		// A bare ":8080" means every interface.
+		return false
+	}
+	if host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// checkExposure refuses the combinations that hand a stranger the operator's
+// provider bill.
+//
+// The API holds REPLICATE_API_TOKEN, and anyone who can reach POST
+// /api/generations can spend it without ever seeing it. On loopback that is a
+// non-issue. Off loopback it needs either a password or a deliberate override,
+// and it must never run on shipped example credentials.
+func (c *Config) checkExposure() error {
+	if c.Loopback() {
+		return nil
+	}
+
+	for name, example := range exampleSecrets {
+		if os.Getenv(name) == example {
+			return fmt.Errorf(
+				"refusing to start: %s is still the example value from .env.example "+
+					"while listening on %s, which is reachable from outside this machine. "+
+					"Change it, or bind to 127.0.0.1", name, c.Addr)
+		}
+	}
+
+	if c.AccessPassword == "" && !envBool("LYRA_ALLOW_UNAUTHENTICATED", false) {
+		return fmt.Errorf(
+			"refusing to start: listening on %s with no LYRA_ACCESS_PASSWORD. "+
+				"The API holds your provider token and anyone who can reach it can "+
+				"spend your money. Set LYRA_ACCESS_PASSWORD, bind to 127.0.0.1, or "+
+				"set LYRA_ALLOW_UNAUTHENTICATED=true if something else in front of "+
+				"this already handles authentication", c.Addr)
+	}
+
+	return nil
 }
 
 func env(k, def string) string {

@@ -1,0 +1,130 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A PR that would not build for a self-hoster should not be mergeable.
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: apps/api/go.sum
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt'd:"; echo "$unformatted"; exit 1
+          fi
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test ./...
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lyra/web typecheck
+      - run: pnpm --filter @lyra/web build
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config -q
+
+  # The offline mock provider makes the whole pipeline testable with no API key
+  # and no GPU, so the smoke test costs nothing and covers the path a first-time
+  # self-hoster actually walks.
+  smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.6-alpine
+        env:
+          POSTGRES_USER: lyra
+          POSTGRES_PASSWORD: lyra
+          POSTGRES_DB: lyra
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lyra -d lyra"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: apps/api/go.sum
+
+      - name: start the api
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgres://lyra:lyra@127.0.0.1:5432/lyra?sslmode=disable
+          LYRA_ADDR: 127.0.0.1:8080
+          LYRA_STORAGE: fs
+          LYRA_DATA_DIR: /tmp/lyra-audio
+        run: |
+          go build -o /tmp/lyra-api ./cmd/lyra-api
+          /tmp/lyra-api & echo $! > /tmp/api.pid
+          for i in $(seq 1 30); do
+            curl -sf localhost:8080/api/health && break
+            sleep 1
+          done
+
+      - name: generate a take and check the audio
+        run: |
+          set -euo pipefail
+          id=$(curl -sf -X POST localhost:8080/api/generations \
+            -H 'content-type: application/json' \
+            -d '{"prompt":"ci smoke","provider":"mock","model":"sine","durationSec":5}' \
+            | python3 -c 'import sys,json; print(json.load(sys.stdin)[0]["id"])')
+
+          for i in $(seq 1 60); do
+            status=$(curl -sf localhost:8080/api/generations/$id \
+              | python3 -c 'import sys,json; print(json.load(sys.stdin)["status"])')
+            [ "$status" = succeeded ] && break
+            [ "$status" = failed ] && { echo "generation failed"; exit 1; }
+            sleep 1
+          done
+          [ "$status" = succeeded ] || { echo "timed out in $status"; exit 1; }
+
+          curl -sf localhost:8080/api/generations/$id/audio -o /tmp/take.wav
+          python3 - <<'PY'
+          import sys
+          data = open("/tmp/take.wav", "rb").read()
+          assert data[:4] == b"RIFF" and data[8:12] == b"WAVE", "not a WAV file"
+          assert len(data) > 100_000, f"suspiciously small: {len(data)} bytes"
+          print(f"ok: {len(data)} bytes of WAV")
+          PY
+
+      - name: refuse to boot when exposed without a password
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgres://lyra:lyra@127.0.0.1:5432/lyra?sslmode=disable
+          LYRA_ADDR: "0.0.0.0:8081"
+          LYRA_STORAGE: fs
+        run: |
+          if /tmp/lyra-api; then
+            echo "started while publicly bound with no password — the guard is broken"
+            exit 1
+          fi
+          echo "refused, as intended"
+
+      - if: always()
+        run: kill "$(cat /tmp/api.pid)" || true
