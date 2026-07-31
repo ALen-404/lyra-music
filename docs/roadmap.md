@@ -258,7 +258,9 @@ sequenced behind the editor it feeds.
 
 ## Later
 
-- **Server-side waveform peaks.** Waveforms are drawn by decoding the audio in
+- **Server-side waveform peaks.** Now also the thing standing between us and a
+  README screenshot with waveforms in it: headless Chrome cannot decode audio,
+  so a still of the app shows loading skeletons where the waveforms are. Waveforms are drawn by decoding the audio in
   the browser, so any environment without WebAudio decode shows an empty player
   rather than saying why. Found while screenshotting in headless Chrome, which
   is a niche case — but precomputing peaks at store time would also make

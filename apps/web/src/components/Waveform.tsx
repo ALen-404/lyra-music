@@ -3,36 +3,36 @@
 import { useEffect, useRef, useState } from "react";
 import type WaveSurfer from "wavesurfer.js";
 
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds)) return "0:00";
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
-
 /**
- * The player for one take, and the largest thing in its row — a take is audio
- * first and metadata second, and the layout should say so.
+ * The waveform for one take. It draws and it seeks — it does not play.
  *
- * wavesurfer.js touches the DOM and AudioContext on construction, so it is
- * imported dynamically inside the effect; a static import would break the
- * server render.
+ * Playback belongs to the single audio element in the shell, so this only
+ * renders peaks and follows that clock. Two consequences worth knowing: the
+ * cursor of the take you are listening to is driven from outside, and clicking
+ * anywhere on a waveform both selects that take and seeks into it.
  */
 export function Waveform({
   url,
   tone = "gen",
+  active = false,
+  currentTime = 0,
+  onSeek,
 }: {
   url: string;
   /** Provenance: violet for audio a model made, teal for audio you brought. */
   tone?: "gen" | "src";
+  /** True when this take is the one loaded in the transport. */
+  active?: boolean;
+  currentTime?: number;
+  /** Called with the seconds clicked, which also makes this take current. */
+  onSeek: (seconds: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const waveRef = useRef<WaveSurfer | null>(null);
+  const seekRef = useRef(onSeek);
+  seekRef.current = onSeek;
 
   const [ready, setReady] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [current, setCurrent] = useState(0);
-  const [total, setTotal] = useState(0);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -47,38 +47,30 @@ export function Waveform({
       const { default: WaveSurferCtor } = await import("wavesurfer.js");
       if (disposed) return;
 
-      // Unplayed audio is a neutral so it stays legible without competing;
-      // the accent is reserved for how far you have listened. Using the
-      // provenance colour for both made the whole waveform too dark to read.
-      const wave = "#5b554c";
-      const progress = tone === "src" ? "#5fcfb4" : "#b79cff";
-
       const ws = WaveSurferCtor.create({
         container,
         url,
         // Audio is fetched from the API origin, which may require the session
         // cookie; without this the waveform silently fails when a password is set.
         fetchParams: { credentials: "include" },
-        height: 56,
-        waveColor: wave,
-        progressColor: progress,
-        cursorColor: "#ece7dd",
-        cursorWidth: 1,
+        height: 48,
+        // Unplayed audio is a neutral so it stays legible without competing;
+        // the accent is reserved for how far you have listened.
+        waveColor: "#4f4a43",
+        progressColor: tone === "src" ? "#5fcfb4" : "#b79cff",
+        cursorWidth: 0,
         barWidth: 2,
         barGap: 1,
         barRadius: 0,
         normalize: true,
       });
 
-      ws.on("ready", () => {
-        setReady(true);
-        setTotal(ws.getDuration());
-      });
-      ws.on("timeupdate", setCurrent);
-      ws.on("play", () => setPlaying(true));
-      ws.on("pause", () => setPlaying(false));
-      ws.on("finish", () => setPlaying(false));
+      ws.on("ready", () => setReady(true));
       ws.on("error", () => setFailed(true));
+      // Clicking is a request to listen from here, handled by the shell.
+      ws.on("click", (relative: number) => {
+        seekRef.current(relative * ws.getDuration());
+      });
 
       waveRef.current = ws;
     })();
@@ -89,6 +81,21 @@ export function Waveform({
       waveRef.current = null;
     };
   }, [url, tone]);
+
+  // Follow the transport rather than run a clock of our own. A take that is not
+  // current shows no progress at all, which is what makes the active one
+  // obvious in a long list.
+  useEffect(() => {
+    const ws = waveRef.current;
+    if (!ws || !ready) return;
+
+    const total = ws.getDuration();
+    if (!active) {
+      ws.seekTo(0);
+      return;
+    }
+    if (total > 0) ws.seekTo(Math.min(1, currentTime / total));
+  }, [active, currentTime, ready]);
 
   if (failed) {
     return (
@@ -103,37 +110,13 @@ export function Waveform({
   }
 
   return (
-    <div className="flex items-center gap-4">
-      <button
-        type="button"
-        onClick={() => waveRef.current?.playPause()}
-        disabled={!ready}
-        aria-label={playing ? "Pause" : "Play"}
-        className={`grid size-9 shrink-0 place-items-center rounded-full border transition ${
-          tone === "src"
-            ? "border-src-700 text-src-400 hover:border-src-400"
-            : "border-gen-700 text-gen-400 hover:border-gen-400"
-        } disabled:cursor-not-allowed disabled:border-ink-800 disabled:text-ink-600`}
-      >
-        {playing ? (
-          <svg viewBox="0 0 24 24" className="size-3.5" fill="currentColor" aria-hidden>
-            <rect x="6" y="5" width="4" height="14" rx="0.5" />
-            <rect x="14" y="5" width="4" height="14" rx="0.5" />
-          </svg>
-        ) : (
-          <svg viewBox="0 0 24 24" className="ml-0.5 size-3.5" fill="currentColor" aria-hidden>
-            <path d="M8 5.5v13a1 1 0 0 0 1.5.87l11-6.5a1 1 0 0 0 0-1.74l-11-6.5A1 1 0 0 0 8 5.5Z" />
-          </svg>
-        )}
-      </button>
-
-      <div ref={containerRef} className="min-w-0 flex-1" />
-
-      <span className="shrink-0 font-mono text-[0.6875rem] text-ink-500">
-        {formatTime(current)}
-        <span className="text-ink-700"> / </span>
-        {formatTime(total)}
-      </span>
+    <div className="relative">
+      <div ref={containerRef} className="cursor-pointer" />
+      {!ready && (
+        // A skeleton the same height as the waveform, so the row does not jump
+        // when peaks arrive.
+        <div className="absolute inset-0 animate-pulse rounded-sm bg-ink-850" />
+      )}
     </div>
   );
 }
