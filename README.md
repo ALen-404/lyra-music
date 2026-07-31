@@ -1,30 +1,21 @@
 # Lyra
 
-Self-hosted AI music generation. Bring your own model provider, keep every take.
+Self-hosted AI music generation. Your keys, your storage, your takes.
 
-Lyra is not another model. It is the **workstation and orchestration layer** around
-whatever model you want to use — hosted APIs today, local inference later — with a
-clean REST API, real job handling, and your audio in your own bucket.
+Lyra is not a model. It is the layer around whatever model you want to use —
+hosted APIs, a local GPU, or both in the same project — that **remembers what
+actually happened**: the seed, the recipe, which take came from which, what the
+run cost, and what the model reported back about its own output.
+
+That last part is the whole idea. ACE-Step tells you the seed it used, the prompt
+its planner rewrote, and the tempo and key it detected, on every single call.
+Roughly forty frontends exist for it and none of them write any of that down.
+
+![Lyra's first screen: presets, a pre-filled prompt, model and length, take count, and the cost stated before you click](docs/media/first-screen.png)
 
 > The repository is `lyra-music` to keep it distinct from
 > [google/lyra](https://github.com/google/lyra), an unrelated speech codec. The
 > project itself is just **Lyra**.
-
-> **Status: v0.1.** Prompt → generate → waveform playback → download → history.
-> The multi-track timeline that makes this a workstation lands in v0.2; the data
-> model for it is already in the schema. See [Roadmap](#roadmap).
-
-## Why this exists
-
-Closed products already win on raw generation quality, and they will keep winning —
-they have the compute and the data. What they do not give you:
-
-- **Your keys, your storage.** Nothing round-trips through a service you do not run.
-- **Model portability.** One interface over many backends. When a better model ships,
-  you add a provider, not a rewrite.
-- **Editing, not slot-machine pulls.** Regenerating until you get lucky is not a
-  workflow. Trimming, layering, and re-rolling a section is.
-- **An API you can build on.**
 
 ## Quickstart
 
@@ -33,32 +24,66 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open <http://localhost:3000> and hit **Generate**. It works with **no API key at
-all** — the bundled `mock` provider synthesises a chord locally, so you can see
-the whole pipeline (queue, live progress, waveform, download) before deciding
-whether to spend anything.
+Open <http://localhost:3000> and press **Generate**.
 
-For real music, put a [Replicate token](https://replicate.com/account/api-tokens)
-in `.env` and restart. Generation is billed to *your* provider account; Lyra
-never proxies credentials or takes a cut.
+It works with **no API key and no GPU**. The bundled offline provider
+synthesises a chord locally, so the whole pipeline — queue, live progress,
+waveform, takes, export — runs before you decide whether to spend anything. It
+is not music; it is proof the thing works.
 
-Three containers: Postgres, the Go control plane, and the Next.js frontend. Audio
-goes to a volume on disk. No Redis, no Python, no object store, no GPU.
+For music, put a [Replicate token](https://replicate.com/account/api-tokens) in
+`.env` and restart, or point `LYRA_ACESTEP_URL` at a local
+[ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) server. Generation is
+billed to *your* account; Lyra never proxies credentials or takes a cut.
 
-Outgrown a single disk? `LYRA_STORAGE=s3` points at AWS, R2, B2, or your own
-bucket, and `docker compose --profile s3 up` starts a local MinIO if you want one.
-
-> **Port conflicts.** If something already listens on 5432, 8080, or 3000, set
-> `POSTGRES_PORT`, `LYRA_API_PORT`, or `LYRA_WEB_PORT` in `.env`. Be aware that a
-> native service on `127.0.0.1` silently shadows the container: macOS resolves
-> `localhost` to `::1` before Docker's bind, and the resulting errors look like
-> application bugs rather than a port clash.
+Three containers: Postgres, the Go control plane, the Next.js frontend. Audio
+goes to a volume on disk. No Redis, no Python, no object store, no GPU required.
 
 > **Private by default.** Every port binds to `127.0.0.1`, so this is reachable
-> only from the machine it runs on. To open it up you must set both
+> only from the machine it runs on. To open it up you must set **both**
 > `LYRA_BIND=0.0.0.0` and `LYRA_ACCESS_PASSWORD` — the API refuses to start
 > exposed without a password, because it holds a token that bills you per
 > request. See [SECURITY.md](SECURITY.md).
+
+> **Ports.** Postgres publishes on **55432**, not 5432, so it cannot collide
+> with one you already run. If 8080 or 3000 are taken, set `LYRA_API_PORT` or
+> `LYRA_WEB_PORT`. Watch for the reverse case too: a native service bound to
+> `127.0.0.1` silently *shadows* the container, because macOS resolves
+> `localhost` to `::1` before Docker's bind, and the errors look like
+> application bugs rather than a port clash.
+
+## What it does
+
+**Several takes, grouped and comparable.** One recipe, several seeds, under the
+prompt that produced them. Two verbs that promise only what they deliver: *Roll
+again* (same recipe, new seed) and *Start from this* (the recipe back in the
+form, change one field).
+
+**A recipe you can read and re-run.** Every take carries its seed, its full
+input, and what the provider reported — including the prompt an LM rewrote
+behind your back. Copy it, export it, run it again.
+
+**Verbs that act on a take** — make it longer, redo a part, same song new style
+— shown only for models that can actually do them. A button that cannot work is
+worse than an absent one.
+
+**Musical vocabulary as output, not homework.** Tempo, key and time signature
+appear as glossed chips on a take you already chose to listen to, with one
+button to ask for the same values next time. You never have to know what 120 BPM
+means to use this.
+
+**The truth about failures.** The provider's own error text, untruncated, next
+to one actionable sentence and a button that copies a ready-made bug report.
+Audio is checked before a take is called successful — empty, silent, or badly
+truncated output is caught and rolled again once, visibly, because on your own
+key a silent retry spends your money.
+
+**The truth about cost.** What a batch will cost, before you click. What the
+month has cost, counting the failures.
+
+**Export without conditions.** A ZIP of audio plus a JSON sidecar with the full
+recipe. No tier, no cap, no watermark. Every market leader moved backwards on
+ownership within a year; this is the part that must never acquire a condition.
 
 ## Architecture
 
@@ -67,30 +92,29 @@ browser ──── SSE progress ──────────────┐
    │                                    │
    │ REST                               │
    ▼                                    │
-Go control plane (apps/api) ────────────┘
+Go control plane · apps/api ────────────┘
    ├── Postgres ── relational store + job queue + pub/sub
-   ├── MinIO/S3 ── generated audio
-   └── provider registry
-         ├── replicate     (v0.1, BYOK)
-         ├── mock          (offline, no key — demo and tests)
-         └── local sidecar (v0.3, optional, Python + GPU)
+   ├── Storage ─── filesystem by default, any S3 bucket optionally
+   └── Provider registry
+         ├── acestep    local, free, reports what it did
+         ├── replicate  hosted, bring your own key
+         └── mock       offline, no key — first run and CI
 ```
 
-**Postgres does three jobs.** Relational store, job queue (`FOR UPDATE SKIP LOCKED`),
-and progress pub/sub (`LISTEN`/`NOTIFY`). One job type does not justify a queue
-broker, and this keeps the self-host footprint at two stateful services instead of
-four. If Lyra grows several job types with different retry policies,
-[`internal/worker`](apps/api/internal/worker/worker.go) is the piece to swap.
+**Postgres does three jobs**: relational store, job queue (`FOR UPDATE SKIP
+LOCKED`), and progress pub/sub (`LISTEN`/`NOTIFY`). One job type does not justify
+a broker, and this keeps the default self-host at one stateful service.
 
-**Go for the control plane, Python only where it earns its place.** v0.1 and v0.2 do
-pure I/O orchestration — call an API, poll, download, upload, notify — with no ML
-code at all. A distroless Go image is tens of megabytes; a Torch image is gigabytes.
-Local inference arrives in v0.3 as an *optional* Python sidecar behind its own
-Compose profile, so anyone using hosted models never pulls it.
+**Go for the control plane.** The work is I/O orchestration — call an API, poll,
+download, store, notify — with no ML code in the process. A distroless Go image
+is tens of megabytes. Local inference is not a Python sidecar here: ACE-Step
+ships its own REST server, so a local model is just a provider that speaks HTTP.
 
-**Providers are the core abstraction.** Implement four methods in
-[`internal/provider`](apps/api/internal/provider/provider.go) and register it. Nothing
-else in the codebase changes.
+**Providers are the extension point.** Four methods and a registration; nothing
+else changes. See [docs/providers.md](docs/providers.md).
+
+The reasoning behind each of these is recorded in
+[docs/adr/](docs/adr/) — including the ones we reversed.
 
 ## Local development
 
@@ -101,38 +125,28 @@ docker compose up -d postgres
 ```
 
 ```bash
-cd apps/api && DATABASE_URL='postgres://lyra:lyra@127.0.0.1:5432/lyra?sslmode=disable' \
-  REPLICATE_API_TOKEN=... go run ./cmd/lyra-api
+cd apps/api && DATABASE_URL='postgres://lyra:lyra@127.0.0.1:55432/lyra?sslmode=disable' go run ./cmd/lyra-api
 ```
-
-Prefer `127.0.0.1` over `localhost` in these URLs — see the port-conflict note above.
 
 ```bash
 pnpm install && pnpm dev
 ```
 
-Migrations run automatically on API startup — there is no separate migrate step.
+Migrations run automatically at startup; there is no separate migrate step. You
+do not need an API key to develop — the offline provider makes the whole
+pipeline work for free. Prefer `127.0.0.1` over `localhost` in these URLs.
 
-## API
+## API and CLI
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/api/health` | Liveness plus a database ping |
-| `GET` `POST` | `/api/session` | Whether a password is required; exchange one for a cookie |
-| `GET` | `/api/providers` | Configured providers and their models |
-| `POST` | `/api/generations` | Queue a generation |
-| `GET` | `/api/generations` | History |
-| `GET` | `/api/generations/{id}` | One generation |
-| `GET` | `/api/generations/{id}/events` | SSE progress stream |
-| `GET` | `/api/generations/{id}/audio` | Audio bytes |
+Every route is documented in [docs/openapi.yaml](docs/openapi.yaml). It is
+`/api`, not `/api/v1`, and deliberately unstable — the composition format is
+still moving.
 
 ```bash
 curl -X POST localhost:8080/api/generations \
   -H 'content-type: application/json' \
-  -d '{"prompt":"dreamy lo-fi, warm rhodes, 80bpm","provider":"replicate","model":"musicgen","durationSec":15}'
+  -d '{"prompt":"dreamy lo-fi, warm rhodes, 80bpm","provider":"mock","model":"sine","durationSec":15,"count":4}'
 ```
-
-Swap `"provider":"mock","model":"sine"` to exercise the pipeline without a key.
 
 There is also a CLI, for what a browser is bad at:
 
@@ -144,56 +158,46 @@ go build -o lyra ./apps/api/cmd/lyra
 lyra generate -p "warm analog pad, slow filter swell" -n 4 -wait
 ```
 
-It composes with the shell — `lyra list -n 100 | jq -r '.[].id' | lyra export -o keep.zip`.
-Full route reference in [docs/openapi.yaml](docs/openapi.yaml).
+It composes with the shell:
+`lyra list -n 100 | jq -r '.[].id' | lyra export -o keep.zip`.
 
 ## Model licensing — read this before you ship anything
 
-Lyra is Apache-2.0. **The models it calls are not, and their terms differ sharply.**
-MusicGen's weights are CC-BY-NC (non-commercial). Stable Audio Open carries its own
-usage restrictions. ACE-Step is MIT. Whatever you generate is governed by the
-license of the model that generated it plus your provider's terms — verify both
-against the current upstream text before commercial use. Nothing here is legal advice.
+Lyra is Apache-2.0. **The models it calls are not, and their terms differ
+sharply.** MusicGen's weights are CC-BY-NC (non-commercial). Stable Audio Open
+carries its own restrictions. ACE-Step is MIT. Whatever you generate is governed
+by the licence of the model that made it plus your provider's terms — verify
+both against the current upstream text before commercial use. Nothing here is
+legal advice.
 
-Replicate model slugs and input schemas also drift. The built-in catalog in
-[`replicate.go`](apps/api/internal/provider/replicate.go) is a starting point; pin
-versions with `LYRA_REPLICATE_MODELS` when you care about reproducibility.
+Replicate slugs and input schemas also drift. The built-in catalogue in
+[`replicate.go`](apps/api/internal/provider/replicate.go) is a starting point;
+pin versions with `LYRA_REPLICATE_MODELS` when reproducibility matters.
 
 ## Documentation
 
 | | |
 | --- | --- |
-| [Architecture](docs/architecture.md) | How it fits together, the lifecycle of one generation, and a symptom-to-cause table |
-| [Decision records](docs/adr/) | Why it is built this way — Go over Python, Postgres as the queue, proxying audio, who we build for |
+| [Architecture](docs/architecture.md) | How it fits together, one generation traced end to end, and a symptom-to-cause table |
+| [Decision records](docs/adr/) | Why it is built this way — and which decisions we reversed |
 | [Writing a provider](docs/providers.md) | The extension point: four methods and a worked example |
-| [Roadmap](docs/roadmap.md) | What is next, **what we cut and on what evidence**, and the open questions |
-| [API reference](docs/openapi.yaml) | Every route, as OpenAPI. Unstable by design — read the note at the top |
-| [Security](SECURITY.md) | Threat model, and how access control works |
+| [Roadmap](docs/roadmap.md) | What is next, **what was cut and on what evidence**, and the open questions |
+| [API reference](docs/openapi.yaml) | Every route, as OpenAPI |
+| [Security](SECURITY.md) | Threat model and how access control works |
 | [Contributing](CONTRIBUTING.md) | Setup, checks, conventions |
 
-## Roadmap
-
-The short version: v0.2 finishes the *record* of a generation rather than adding
-surface. Lyra sits at the only layer that knows the full recipe, which take came
-from which, and what the run actually cost — and that is exactly what the rest of
-the field discards. ACE-Step's API already returns the seed it used, the prompt
-its planner rewrote, and the tempo and key it detected, on every call. No
-frontend in the ecosystem stores any of it.
-
-The full plan, the cut list with reasoning, and the unresolved questions are in
-[docs/roadmap.md](docs/roadmap.md). The cut list is the more useful half.
+The roadmap's cut list is the more useful half: several proposals were rejected
+on evidence, including some of our own.
 
 ## Contributing
 
-Adding a model backend is the best-isolated contribution: implement four methods,
-register the type, and the queue, progress stream, storage, and UI pick it up
-unchanged. See [docs/providers.md](docs/providers.md), then
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Adding a model backend is the best-isolated contribution: implement four
+methods, register the type, and the queue, progress stream, storage and UI pick
+it up unchanged. Adding a preset is a JSON file in `presets/` with no Go at all.
 
-You do not need an API key to develop — the bundled offline provider makes the
-whole pipeline work for free.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[Apache-2.0](LICENSE). Chosen over MIT for the explicit patent grant, which matters
-more than usual in this space.
+[Apache-2.0](LICENSE). Chosen over MIT for the explicit patent grant, which
+matters more than usual in this space.

@@ -17,9 +17,14 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lyra}
       POSTGRES_DB: lyra
     ports:
-      # Published for host-side development. Override POSTGRES_PORT if 5432 is
-      # already taken on your machine.
-      - "${LYRA_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+      # Nothing needs this to run Lyra: the API reaches Postgres over the
+      # Compose network. It is published only so you can attach psql or run the
+      # API on the host during development.
+      #
+      # The default is deliberately NOT 5432. The people this project is for are
+      # the people most likely to already have Postgres on 5432, so defaulting
+      # to it means the very first command in the README fails for them.
+      - "${LYRA_BIND:-127.0.0.1}:${POSTGRES_PORT:-55432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -30,7 +35,9 @@ services:
 
   api:
     build:
-      context: ./apps/api
+      # Root context so the Dockerfile can copy presets/ alongside the source.
+      context: .
+      dockerfile: apps/api/Dockerfile
     restart: *restart
     depends_on:
       postgres: { condition: service_healthy }
