@@ -63,6 +63,8 @@ export interface Generation {
   params: Record<string, unknown> & { durationSec?: number };
   /** Rolls spent because the audio failed its checks. */
   qualityRetries: number;
+  /** Starred, and therefore kept when pruning. */
+  favourite: boolean;
   /** One sentence on what to do about `error`. Derived by the server on read. */
   errorHint?: string;
   createdAt: string;
@@ -133,6 +135,69 @@ export function detectedToParams(d: Detected): Record<string, unknown> {
   return params;
 }
 export const getUsage = () => request<Usage>("/api/usage");
+
+export interface Library {
+  takes: number;
+  favourites: number;
+  prunable: number;
+  /** -1 when storage could not be measured; never render that as zero. */
+  storageBytes: number;
+}
+
+export const getLibrary = () => request<Library>("/api/library");
+
+export const setFavourite = (id: string, favourite: boolean) =>
+  request<Generation>(`/api/generations/${id}/favourite`, {
+    method: "POST",
+    body: JSON.stringify({ favourite }),
+  });
+
+export const pruneUnfavourited = () =>
+  request<{ deleted: number; orphaned: number }>("/api/generations/delete", {
+    method: "POST",
+    body: JSON.stringify({ unfavouritedOnly: true }),
+  });
+
+export const deleteTakes = (ids: string[]) =>
+  request<{ deleted: number; orphaned: number }>("/api/generations/delete", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+
+/**
+ * Downloads a ZIP of takes: the audio plus a sidecar carrying the full recipe
+ * and what the provider reported. No tier, no cap, no watermark.
+ */
+export async function exportTakes(ids: string[]): Promise<void> {
+  const res = await fetch(`${API_URL}/api/export`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) throw new Error(`export failed: ${res.status}`);
+
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "lyra-export.zip";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 0) return "unknown";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
+}
 
 /**
  * Roughly how long these lyrics take to sing.

@@ -57,22 +57,24 @@ type Generation struct {
 	// CostEstimateUSD is what this take was expected to cost when it was
 	// queued. Nil means the price was unknown, which must never be rendered as
 	// zero — "we do not know" and "it is free" are different claims.
-	CostEstimateUSD *float64  `json:"costEstimateUsd,omitempty"`
-	CreatedAt       time.Time `json:"createdAt"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	CostEstimateUSD *float64 `json:"costEstimateUsd,omitempty"`
+	// Favourite marks a take as one to keep when pruning.
+	Favourite bool      `json:"favourite"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 const generationCols = `id, project_id, prompt, lyrics, provider, model, params,
 	status, progress, message, error, audio_key, duration_sec, attempt,
 	seed, parent_id, batch_id, meta, quality_retries, cost_estimate_usd,
-	created_at, updated_at`
+	favourite, created_at, updated_at`
 
 func scanGeneration(row pgx.Row) (*Generation, error) {
 	var g Generation
 	err := row.Scan(&g.ID, &g.ProjectID, &g.Prompt, &g.Lyrics, &g.Provider, &g.Model,
 		&g.Params, &g.Status, &g.Progress, &g.Message, &g.Error, &g.AudioKey,
 		&g.DurationSec, &g.Attempt, &g.Seed, &g.ParentID, &g.BatchID, &g.Meta,
-		&g.QualityRetries, &g.CostEstimateUSD, &g.CreatedAt, &g.UpdatedAt)
+		&g.QualityRetries, &g.CostEstimateUSD, &g.Favourite, &g.CreatedAt, &g.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -357,4 +359,125 @@ func (s *Store) MonthToDateUsage(ctx context.Context) (*Usage, error) {
 		return nil, err
 	}
 	return &u, nil
+}
+
+// SetFavourite stars or unstars a take.
+func (s *Store) SetFavourite(ctx context.Context, id uuid.UUID, on bool) error {
+	tag, err := s.Pool.Exec(ctx,
+		`update generations set favourite = $2, updated_at = now() where id = $1`, id, on)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteRequest selects what to remove. Exactly one mode is honoured: explicit
+// IDs, or everything unstarred.
+type DeleteRequest struct {
+	IDs []uuid.UUID
+	// UnfavouritedOnly deletes every take that is not starred. It is the only
+	// bulk prune offered, because it is the one nobody regrets.
+	UnfavouritedOnly bool
+}
+
+// Deleted names the rows that were removed, so the caller can delete the audio
+// they pointed at. Returning keys rather than deleting objects here keeps the
+// store free of storage concerns.
+type Deleted struct {
+	IDs  []uuid.UUID
+	Keys []string
+}
+
+// Delete removes generations and reports the audio keys that are now orphaned.
+// A favourite is never removed by a bulk prune, even if named explicitly — the
+// star is a promise, and a bulk action is not the place to break it.
+func (s *Store) Delete(ctx context.Context, req DeleteRequest) (*Deleted, error) {
+	var (
+		rows interface {
+			Next() bool
+			Scan(...any) error
+			Close()
+			Err() error
+		}
+		err error
+	)
+
+	switch {
+	case req.UnfavouritedOnly:
+		rows, err = s.Pool.Query(ctx, `
+			delete from generations
+			where favourite = false and status in ($1, $2, $3)
+			returning id, audio_key`,
+			StatusSucceeded, StatusFailed, StatusCanceled)
+	case len(req.IDs) > 0:
+		rows, err = s.Pool.Query(ctx, `
+			delete from generations where id = any($1) returning id, audio_key`, req.IDs)
+	default:
+		return &Deleted{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := &Deleted{}
+	for rows.Next() {
+		var id uuid.UUID
+		var key *string
+		if err := rows.Scan(&id, &key); err != nil {
+			return nil, err
+		}
+		out.IDs = append(out.IDs, id)
+		if key != nil && *key != "" {
+			out.Keys = append(out.Keys, *key)
+		}
+	}
+	return out, rows.Err()
+}
+
+// GenerationsByID loads a set of takes, preserving nothing about order; the
+// caller sorts. Used by export.
+func (s *Store) GenerationsByID(ctx context.Context, ids []uuid.UUID) ([]*Generation, error) {
+	rows, err := s.Pool.Query(ctx,
+		`select `+generationCols+` from generations where id = any($1) order by created_at`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []*Generation{}
+	for rows.Next() {
+		g, err := scanGeneration(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// Counts is a summary of the library.
+type Counts struct {
+	Takes        int   `json:"takes"`
+	Favourites   int   `json:"favourites"`
+	Prunable     int   `json:"prunable"`
+	StorageBytes int64 `json:"storageBytes"`
+}
+
+func (s *Store) LibraryCounts(ctx context.Context) (*Counts, error) {
+	var c Counts
+	err := s.Pool.QueryRow(ctx, `
+		select count(*),
+		       count(*) filter (where favourite),
+		       count(*) filter (where favourite = false and status in ($1, $2, $3))
+		from generations`,
+		StatusSucceeded, StatusFailed, StatusCanceled,
+	).Scan(&c.Takes, &c.Favourites, &c.Prunable)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
 }

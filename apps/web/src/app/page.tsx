@@ -6,8 +6,12 @@ import {
   estimateLyricsSeconds,
   getCatalog,
   getPresets,
+  getLibrary,
   getUsage,
   groupIntoBatches,
+  exportTakes,
+  formatBytes,
+  pruneUnfavourited,
   listGenerations,
   UnauthorizedError,
   detectedToParams,
@@ -15,6 +19,7 @@ import {
   type Detected,
   type Generation,
   type Preset,
+  type Library,
   type Recipe,
   type Usage,
 } from "@/lib/api";
@@ -39,6 +44,7 @@ export default function Home() {
   // on the next run — the only route by which tempo and key enter the form.
   const [pinned, setPinned] = useState<Record<string, unknown> | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
+  const [library, setLibrary] = useState<Library | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -47,16 +53,18 @@ export default function Home() {
   useEffect(() => {
     void (async () => {
       try {
-        const [entries, past, starters, spend] = await Promise.all([
+        const [entries, past, starters, spend, lib] = await Promise.all([
           getCatalog(),
           listGenerations(60),
           getPresets(),
           getUsage(),
+          getLibrary(),
         ]);
         setCatalog(entries);
         setHistory(past);
         setPresets(starters);
         setUsage(spend);
+        setLibrary(lib);
         setLocked(false);
 
         // The default preset loads silently, so the first screen is already
@@ -129,6 +137,7 @@ export default function Home() {
       setHistory((prev) => [...takes, ...prev]);
       // Spend changes the moment something is queued, not when it finishes.
       void getUsage().then(setUsage).catch(() => {});
+      void getLibrary().then(setLibrary).catch(() => {});
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         setLocked(true);
@@ -170,6 +179,39 @@ export default function Home() {
       parentId: from.id,
       count: 1,
     });
+  }
+
+  /** Everything on screen, audio plus recipe sidecars. No tier, no cap. */
+  async function exportAll() {
+    const ids = history.map((g) => g.id);
+    if (ids.length === 0) return;
+    try {
+      await exportTakes(ids);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "export failed");
+    }
+  }
+
+  /**
+   * Deletes every unstarred take. Confirmed because it is irreversible, and
+   * stated in counts rather than percentages so the number is concrete.
+   */
+  async function prune() {
+    if (!library) return;
+    const ok = window.confirm(
+      `Delete ${library.prunable} unkept take${library.prunable === 1 ? "" : "s"} and their audio? ` +
+        `The ${library.favourites} you starred stay. This cannot be undone.`,
+    );
+    if (!ok) return;
+
+    try {
+      await pruneUnfavourited();
+      const [past, lib] = await Promise.all([listGenerations(60), getLibrary()]);
+      setHistory(past);
+      setLibrary(lib);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "delete failed");
+    }
   }
 
   function pinDetected(d: Detected) {
@@ -399,9 +441,36 @@ export default function Home() {
       )}
 
       <section className="mt-10">
-        <h2 className="mb-4 text-sm font-medium tracking-wide text-ink-400 uppercase">
-          History
-        </h2>
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+          <h2 className="text-sm font-medium tracking-wide text-ink-400 uppercase">
+            History
+          </h2>
+          {library && library.takes > 0 && (
+            <div className="flex flex-wrap items-center gap-3 text-xs text-ink-700">
+              <span>
+                {library.takes} take{library.takes === 1 ? "" : "s"}
+                {library.favourites > 0 && ` · ${library.favourites} kept`} ·{" "}
+                {formatBytes(library.storageBytes)}
+              </span>
+              <button
+                type="button"
+                onClick={() => void exportAll()}
+                className="underline underline-offset-2 transition hover:text-lyra-300"
+              >
+                Export all
+              </button>
+              {library.prunable > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void prune()}
+                  className="underline underline-offset-2 transition hover:text-red-300"
+                >
+                  Delete {library.prunable} unkept
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         {batches.length === 0 ? (
           <p className="rounded-xl border border-dashed border-ink-800 px-4 py-8 text-center text-sm text-ink-700">
             Nothing generated yet.

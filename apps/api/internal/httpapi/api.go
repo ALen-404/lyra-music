@@ -59,6 +59,8 @@ func (a *API) Router() http.Handler {
 		r.Get("/providers/{name}/check", a.checkProvider)
 		r.Get("/usage", a.usage)
 		r.Get("/presets", a.listPresets)
+		r.Get("/library", a.library)
+		r.Post("/export", a.export)
 
 		r.Route("/generations", func(r chi.Router) {
 			r.Post("/", a.createGeneration)
@@ -66,6 +68,8 @@ func (a *API) Router() http.Handler {
 			r.Get("/{id}", a.getGeneration)
 			r.Get("/{id}/events", a.streamGeneration)
 			r.Get("/{id}/audio", a.getAudio)
+			r.Post("/{id}/favourite", a.setFavourite)
+			r.Post("/delete", a.deleteGenerations)
 		})
 	})
 

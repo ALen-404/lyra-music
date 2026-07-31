@@ -36,6 +36,14 @@ type Backend interface {
 	// Open streams an object back out, returning ErrNotFound if the key is absent.
 	Open(ctx context.Context, key string) (*Object, error)
 
+	// Delete removes an object. A key that is already gone is not an error:
+	// deletion should be idempotent, since the caller's goal is absence.
+	Delete(ctx context.Context, key string) error
+
+	// UsedBytes reports how much space stored objects occupy, so the UI can
+	// show a number rather than leaving the operator to guess.
+	UsedBytes(ctx context.Context) (int64, error)
+
 	// Describe reports where this backend keeps things, for start-up logs.
 	Describe() string
 }

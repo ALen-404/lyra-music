@@ -165,17 +165,33 @@ demands.
 
 **Detected chips.** ✅ Shipped with the above.
 
+**A library that survives volume.** ✅ Stars, a prune that deletes everything
+unstarred, and a storage meter. Generating several takes per click means disk
+grows several times faster than anyone's mental model of "songs I made". Only
+one bulk delete is offered — everything-except-what-you-kept — because it is the
+one nobody regrets. Deleting a row also deletes its audio.
+
+Fixed while building it: audio was written to storage *before* the quality
+assertions ran, so a rejected take left an object no row referenced and nothing
+could ever clean up. Found by counting files on disk against rows in the table —
+eight against three.
+
+**Unconditional export.** ✅ A ZIP of audio plus a JSON sidecar carrying the full
+recipe, the lineage, and what the provider reported. No tier, no cap, no
+watermark, and the sidecar is written even for takes that failed or whose audio
+has gone missing — a recipe is worth keeping either way. Every market leader
+moved backwards on ownership within a year, so this is the one thing that must
+never acquire a condition.
+
 ## Later
 
 - **Act on a take** — verbs that compile to ACE-Step's repaint/cover/complete
   task types. Still blocked on capability flags: `Model` needs to say which
   verbs a backend supports, so the UI hides unsupported ones rather than
   rendering dead buttons. The local provider it depended on now exists.
-- **A library that survives volume** — favourites, bulk delete, auto-titles,
-  storage meter. Forced by generating several takes per click; deferred because
-  nobody has volume yet.
-- **Unconditional export** — bulk ZIP with a JSON sidecar carrying the full
-  recipe. No tier, no cap, no watermark.
+- **Rename and auto-titles** — deliberately not built. The batch header already
+  shows the prompt that produced the takes, which is the natural title; a
+  rename field is surface without a demonstrated need. Revisit if anyone asks.
 - **`/api/v0` and a small CLI** — document what exists, add an OpenAPI spec and
   static bearer tokens. Explicitly *not* webhooks or published SDKs.
 
