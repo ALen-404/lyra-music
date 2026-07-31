@@ -278,291 +278,275 @@ export default function Home() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-5 py-12 sm:py-16">
-      <header className="mb-10">
-        <h1 className="text-3xl font-semibold tracking-tight text-white">Lyra</h1>
-        <p className="mt-1.5 text-sm text-ink-400">
-          Self-hosted AI music generation. Your keys, your storage, your takes.
-        </p>
+    <div className="min-h-dvh">
+      <header className="border-b border-ink-800">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-end justify-between gap-x-8 gap-y-2 px-6 py-5">
+          <div>
+            <h1 className="text-[1.375rem] leading-none font-semibold tracking-[-0.02em] text-ink-100">
+              Lyra
+            </h1>
+            <p className="mt-1.5 text-[0.8125rem] text-ink-500">
+              Your keys, your storage, your takes.
+            </p>
+          </div>
+
+          <dl className="flex items-end gap-6 font-mono text-[0.6875rem] text-ink-500">
+            <Stat label="model" value={onlyMock ? "offline" : (model?.provider ?? "—")} />
+            {usage && usage.takes > 0 && (
+              <Stat
+                label="this month"
+                value={
+                  usage.estimatedUsd > 0
+                    ? `$${usage.estimatedUsd.toFixed(2)}`
+                    : `${usage.takes} take${usage.takes === 1 ? "" : "s"}`
+                }
+              />
+            )}
+            {library && library.storageBytes >= 0 && (
+              <Stat label="stored" value={formatBytes(library.storageBytes)} />
+            )}
+          </dl>
+        </div>
       </header>
 
-      {loadError && (
-        <Banner tone="error">
-          Could not reach the API at{" "}
-          <code className="font-mono">{process.env.NEXT_PUBLIC_API_URL}</code>:{" "}
-          {loadError}
-        </Banner>
-      )}
-
-      {onlyMock && (
-        <Banner tone="warn">
-          <p className="font-medium">You are on the offline model.</p>
-          <p className="mt-1 opacity-90">
-            It synthesises a chord locally so you can see the whole pipeline
-            work — queue, progress, waveform, download — but it is not music.
-            For that, put a{" "}
-            <a
-              href="https://replicate.com/account/api-tokens"
-              className="underline underline-offset-2"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Replicate token
-            </a>{" "}
-            in <code className="font-mono">REPLICATE_API_TOKEN</code> and restart
-            the API. Generation is billed to your own account; Lyra never proxies
-            it.
-          </p>
-        </Banner>
-      )}
-
-      <form
-        onSubmit={submit}
-        className="space-y-4 rounded-2xl border border-ink-800 bg-ink-900/60 p-5 backdrop-blur"
-      >
-        {presets.length > 0 && (
-          <Field label="Start from" hint="Swaps the prompt below. Edit it freely.">
-            <div className="flex flex-wrap gap-2">
-              {presets.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => applyPreset(p)}
-                  title={p.description}
-                  aria-pressed={prompt === p.prompt}
-                  className={`rounded-lg border px-3 py-1.5 text-xs transition ${
-                    prompt === p.prompt
-                      ? "border-lyra-500 bg-lyra-500/15 text-lyra-300"
-                      : "border-ink-700 bg-ink-950/70 text-ink-400 hover:border-ink-400"
-                  }`}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </Field>
+      <main className="mx-auto max-w-3xl px-6 pb-24">
+        {loadError && (
+          <Notice tone="bad">
+            Could not reach the API at{" "}
+            <code className="font-mono">{process.env.NEXT_PUBLIC_API_URL}</code>
+            . {loadError}
+          </Notice>
         )}
 
-        <Field label="Prompt" hint="Describe the style, instruments, and mood.">
+        <form onSubmit={submit} className="pt-7">
+          {presets.length > 0 && (
+            <div className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-2">
+              <span className="label mr-1">start from</span>
+              {presets.map((p) => {
+                const on = prompt === p.prompt;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => applyPreset(p)}
+                    title={p.description}
+                    aria-pressed={on}
+                    className={`rounded-full border px-2.5 py-0.5 text-[0.8125rem] transition ${
+                      on
+                        ? "border-gen-500 bg-gen-700/30 text-gen-400"
+                        : "border-ink-800 text-ink-400 hover:border-ink-600 hover:text-ink-300"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* The prompt is the one thing on this screen that matters most, so
+              it is the only thing set at reading size. */}
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            rows={3}
-            placeholder="dreamy lo-fi hip hop, warm rhodes, vinyl crackle, 80 bpm"
-            className="w-full resize-y rounded-lg border border-ink-700 bg-ink-950/70 px-3 py-2 text-sm text-ink-200 outline-none placeholder:text-ink-700 focus:border-lyra-500"
+            rows={2}
+            aria-label="Prompt"
+            placeholder="Describe the style, instruments, and mood…"
+            className="field-sizing-content w-full resize-none border-0 border-b border-ink-800 bg-transparent pb-3 text-lg leading-snug text-ink-100 outline-none placeholder:text-ink-600 focus:border-gen-500 focus:outline-none"
           />
-        </Field>
 
-        {model?.supportsLyrics && (
-          <Field label="Lyrics" hint="Optional. Leave empty for an instrumental.">
-            <textarea
-              value={lyrics}
-              onChange={(e) => setLyrics(e.target.value)}
-              rows={4}
-              placeholder={"[verse]\n..."}
-              className="w-full resize-y rounded-lg border border-ink-700 bg-ink-950/70 px-3 py-2 font-mono text-xs text-ink-200 outline-none placeholder:text-ink-700 focus:border-lyra-500"
-            />
-          </Field>
-        )}
+          {model?.supportsLyrics && (
+            <details className="group mt-4">
+              <summary className="label cursor-pointer list-none transition hover:text-ink-300">
+                lyrics {lyrics.trim() ? "· added" : "· optional"}
+              </summary>
+              <textarea
+                value={lyrics}
+                onChange={(e) => setLyrics(e.target.value)}
+                rows={6}
+                aria-label="Lyrics"
+                placeholder={"[verse]\n…"}
+                className="mt-3 w-full resize-y rounded border border-ink-800 bg-ink-900 px-3 py-2.5 font-mono text-[0.8125rem] leading-relaxed text-ink-300 outline-none placeholder:text-ink-600 focus:border-gen-500"
+              />
+            </details>
+          )}
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Model" hint={model?.description}>
-            <select
-              value={selected}
-              onChange={(e) => setSelected(e.target.value)}
-              disabled={!catalog?.length}
-              className="w-full rounded-lg border border-ink-700 bg-ink-950/70 px-3 py-2 text-sm text-ink-200 outline-none focus:border-lyra-500 disabled:opacity-50"
-            >
-              {catalog?.map((entry) =>
-                entry.models.map((m) => (
-                  <option
-                    key={`${entry.provider}:${m.id}`}
-                    value={`${entry.provider}:${m.id}`}
+          {/* Instrument panel: everything secondary, on one line, values in
+              mono because they are settings rather than prose. */}
+          <div className="mt-7 flex flex-wrap items-end gap-x-8 gap-y-5">
+            <label className="min-w-56 flex-1">
+              <span className="label mb-2 block">model</span>
+              <select
+                value={selected}
+                onChange={(e) => setSelected(e.target.value)}
+                disabled={!catalog?.length}
+                className="w-full rounded border border-ink-800 bg-ink-900 px-2.5 py-1.5 text-[0.8125rem] text-ink-100 outline-none focus:border-gen-500 disabled:opacity-50"
+              >
+                {catalog?.map((entry) =>
+                  entry.models.map((m) => (
+                    <option key={`${entry.provider}:${m.id}`} value={`${entry.provider}:${m.id}`}>
+                      {m.label}
+                    </option>
+                  )),
+                )}
+              </select>
+            </label>
+
+            <label className="min-w-44 flex-1">
+              <span className="label mb-2 flex items-baseline justify-between">
+                length
+                <span className="font-mono text-ink-300 normal-case">{duration}s</span>
+              </span>
+              <input
+                type="range"
+                min={5}
+                max={model?.maxSec ?? 30}
+                step={5}
+                value={duration}
+                onChange={(e) => setDuration(Number(e.target.value))}
+                className="w-full accent-gen-500"
+              />
+            </label>
+
+            <div>
+              <span className="label mb-2 block">takes</span>
+              <div className="flex overflow-hidden rounded border border-ink-800">
+                {TAKE_COUNTS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setCount(n)}
+                    aria-pressed={count === n}
+                    className={`w-10 py-1.5 font-mono text-[0.8125rem] transition not-last:border-r not-last:border-ink-800 ${
+                      count === n
+                        ? "bg-gen-700/40 text-gen-400"
+                        : "text-ink-500 hover:bg-ink-900 hover:text-ink-300"
+                    }`}
                   >
-                    {m.label} ({entry.provider})
-                  </option>
-                )),
-              )}
-            </select>
-          </Field>
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
-          <Field
-            label={`Length — ${duration}s`}
-            hint={`Up to ${model?.maxSec ?? 30}s for this model.`}
-          >
-            <input
-              type="range"
-              min={5}
-              max={model?.maxSec ?? 30}
-              step={5}
-              value={duration}
-              onChange={(e) => setDuration(Number(e.target.value))}
-              className="mt-3 w-full accent-lyra-500"
-            />
-          </Field>
-        </div>
-
-        <Field
-          label="Takes"
-          hint="Several versions of the same recipe, differing only by seed. Pick the one you like."
-        >
-          <div className="flex gap-2">
-            {TAKE_COUNTS.map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setCount(n)}
-                aria-pressed={count === n}
-                className={`rounded-lg border px-3 py-1.5 font-mono text-xs transition ${
-                  count === n
-                    ? "border-lyra-500 bg-lyra-500/15 text-lyra-300"
-                    : "border-ink-700 bg-ink-950/70 text-ink-400 hover:border-ink-400"
-                }`}
+          {onlyMock && (
+            <p className="mt-4 text-[0.8125rem] leading-relaxed text-ink-500">
+              You are on the offline model — it proves the pipeline works but it
+              is not music. Add a{" "}
+              <a
+                href="https://replicate.com/account/api-tokens"
+                target="_blank"
+                rel="noreferrer"
+                className="text-ink-300 underline decoration-ink-600 underline-offset-2 hover:text-gen-400"
               >
-                {n}
-              </button>
-            ))}
-          </div>
-        </Field>
+                Replicate token
+              </a>{" "}
+              or point <code className="font-mono">LYRA_ACESTEP_URL</code> at a
+              local server.
+            </p>
+          )}
 
-        {pinned && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-lyra-500/40 bg-lyra-500/10 px-3 py-2 text-xs">
-            <span className="text-lyra-300">Asking for:</span>
-            {Object.entries(pinned).map(([k, v]) => (
-              <span key={k} className="font-mono text-lyra-300/90">
-                {String(v)}
-              </span>
-            ))}
-            <button
-              type="button"
-              onClick={() => setPinned(null)}
-              className="ml-auto text-ink-400 underline underline-offset-2 hover:text-ink-200"
-            >
-              Clear
-            </button>
-          </div>
-        )}
-
-        {lyricsWarning && (
-          <p className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-300">
-            {lyricsWarning}
-          </p>
-        )}
-
-        {submitError && <Banner tone="error">{submitError}</Banner>}
-
-        <p className="text-xs text-ink-700">{estimateLine}</p>
-
-        <button
-          type="submit"
-          disabled={submitting || !model || !prompt.trim()}
-          className="w-full rounded-lg bg-lyra-500 px-4 py-2.5 text-sm font-medium text-ink-950 transition hover:bg-lyra-400 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {submitting
-            ? "Queueing…"
-            : `Generate ${count > 1 ? `${count} takes` : ""}`}
-        </button>
-      </form>
-
-      {usage && usage.takes > 0 && (
-        <p className="mt-4 text-xs text-ink-700">
-          This month: {usage.takes} take{usage.takes === 1 ? "" : "s"}
-          {usage.failedTakes > 0 && `, ${usage.failedTakes} failed`}
-          {usage.estimatedUsd > 0 &&
-            ` · about $${usage.estimatedUsd.toFixed(2)} estimated`}
-          {usage.unpricedTakes > 0 &&
-            ` (${usage.unpricedTakes} with no known price)`}
-        </p>
-      )}
-
-      <section className="mt-10">
-        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
-          <h2 className="text-sm font-medium tracking-wide text-ink-400 uppercase">
-            History
-          </h2>
-          {library && library.takes > 0 && (
-            <div className="flex flex-wrap items-center gap-3 text-xs text-ink-700">
-              <span>
-                {library.takes} take{library.takes === 1 ? "" : "s"}
-                {library.favourites > 0 && ` · ${library.favourites} kept`} ·{" "}
-                {formatBytes(library.storageBytes)}
-              </span>
+          {pinned && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-[0.8125rem]">
+              <span className="label">asking for</span>
+              {Object.entries(pinned).map(([k, v]) => (
+                <span key={k} className="rounded border border-gen-700 px-2 py-0.5 font-mono text-gen-400">
+                  {String(v)}
+                </span>
+              ))}
               <button
                 type="button"
-                onClick={() => void exportAll()}
-                className="underline underline-offset-2 transition hover:text-lyra-300"
+                onClick={() => setPinned(null)}
+                className="text-ink-500 underline underline-offset-2 hover:text-ink-300"
               >
-                Export all
+                clear
               </button>
-              {library.prunable > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void prune()}
-                  className="underline underline-offset-2 transition hover:text-red-300"
-                >
-                  Delete {library.prunable} unkept
-                </button>
-              )}
             </div>
           )}
-        </div>
-        {batches.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-ink-800 px-4 py-8 text-center text-sm text-ink-700">
-            Nothing generated yet.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {batches.map((batch) => (
-              <BatchGroup
-                key={batch.key}
-                batch={batch}
-                onRollAgain={rollAgain}
-                onStartFrom={startFrom}
-                onPinDetected={pinDetected}
-                modelOf={modelOf}
-                onAct={act}
-              />
-            ))}
+
+          {lyricsWarning && <Notice tone="warn">{lyricsWarning}</Notice>}
+          {submitError && <Notice tone="bad">{submitError}</Notice>}
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+            <p className="font-mono text-[0.75rem] text-ink-500">{estimateLine}</p>
+            <button
+              type="submit"
+              disabled={submitting || !model || !prompt.trim()}
+              className="rounded bg-gen-500 px-6 py-2.5 text-[0.875rem] font-medium text-ink-950 transition hover:bg-gen-400 disabled:cursor-not-allowed disabled:bg-ink-800 disabled:text-ink-600"
+            >
+              {submitting ? "Queueing…" : count > 1 ? `Generate ${count} takes` : "Generate"}
+            </button>
           </div>
-        )}
-      </section>
-    </main>
+        </form>
+
+        <section className="mt-12">
+          <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-ink-800 pb-3">
+            <h2 className="label">session log</h2>
+            {library && library.takes > 0 && (
+              <div className="flex flex-wrap items-center gap-4 font-mono text-[0.6875rem] text-ink-500">
+                <span>
+                  {library.takes} take{library.takes === 1 ? "" : "s"}
+                  {library.favourites > 0 && ` · ${library.favourites} kept`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void exportAll()}
+                  className="underline underline-offset-2 transition hover:text-gen-400"
+                >
+                  export all
+                </button>
+                {library.prunable > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void prune()}
+                    className="underline underline-offset-2 transition hover:text-bad"
+                  >
+                    delete {library.prunable} unkept
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {batches.length === 0 ? (
+            <p className="py-14 text-center text-[0.875rem] text-ink-600">
+              Nothing yet. Press Generate.
+            </p>
+          ) : (
+            <div className="space-y-9">
+              {batches.map((batch) => (
+                <BatchGroup
+                  key={batch.key}
+                  batch={batch}
+                  onRollAgain={rollAgain}
+                  onStartFrom={startFrom}
+                  onPinDetected={pinDetected}
+                  modelOf={modelOf}
+                  onAct={act}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
   );
 }
 
-function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
+function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <label className="block">
-      <span className="mb-1.5 block text-xs font-medium text-ink-200">
-        {label}
-      </span>
-      {children}
-      {hint && <span className="mt-1.5 block text-xs text-ink-700">{hint}</span>}
-    </label>
+    <div className="text-right">
+      <dt className="label">{label}</dt>
+      <dd className="mt-1 text-ink-300">{value}</dd>
+    </div>
   );
 }
 
-function Banner({
-  tone,
-  children,
-}: {
-  tone: "error" | "warn";
-  children: React.ReactNode;
-}) {
-  const styles =
-    tone === "error"
-      ? "border-red-900/60 bg-red-950/40 text-red-300"
-      : "border-amber-900/60 bg-amber-950/30 text-amber-300";
+function Notice({ tone, children }: { tone: "warn" | "bad"; children: React.ReactNode }) {
+  const accent = tone === "bad" ? "border-l-bad text-bad" : "border-l-warn text-warn";
   return (
-    <div className={`mb-5 rounded-xl border px-4 py-3 text-sm ${styles}`}>
+    <div className={`mt-4 border-l-2 py-1 pl-3 text-[0.8125rem] leading-relaxed ${accent}`}>
       {children}
     </div>
   );

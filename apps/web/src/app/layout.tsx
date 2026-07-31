@@ -1,10 +1,29 @@
 import type { Metadata } from "next";
+import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 
+// Plex rather than the usual geometric sans: it is a technical family with
+// actual humanist detail, and its mono is a real companion rather than an
+// afterthought. That matters here because the mono is not decoration — it
+// carries the seeds, timecodes and recipes the product exists to keep.
+const plexSans = IBM_Plex_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-plex-sans",
+  display: "swap",
+});
+
+const plexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-plex-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Lyra — open-source AI music workstation",
+  title: "Lyra — self-hosted AI music generation",
   description:
-    "Self-hosted AI music generation. Bring your own model provider and keep every take.",
+    "Your keys, your storage, your takes. The layer that remembers what the model actually did.",
 };
 
 // Rendered per request so LYRA_API_URL is read from the environment at runtime.
@@ -21,7 +40,7 @@ export default function RootLayout({
     "http://localhost:8080";
 
   return (
-    <html lang="en">
+    <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}>
       <head>
         <script
           // JSON.stringify escapes the value, so a hostile env var cannot break

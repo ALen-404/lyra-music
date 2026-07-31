@@ -20,18 +20,12 @@ import {
 } from "@/lib/api";
 import { Waveform } from "./Waveform";
 
-const STATUS_STYLES: Record<string, string> = {
-  queued: "bg-ink-700 text-ink-200",
-  running: "bg-lyra-500/20 text-lyra-300",
-  succeeded: "bg-emerald-500/15 text-emerald-300",
-  failed: "bg-red-500/15 text-red-300",
-  canceled: "bg-ink-700 text-ink-400",
-};
-
 /**
- * One take. A take that has not settled opens its own progress stream and
- * closes it as soon as it does, so a long history costs one connection per
- * in-flight take rather than one per row.
+ * One take: audio first, evidence second, actions last.
+ *
+ * A take that has not settled opens its own progress stream and closes it as
+ * soon as it does, so a long log costs one connection per in-flight take rather
+ * than one per row.
  */
 export function TakeCard({
   initial,
@@ -92,12 +86,28 @@ export function TakeCard({
     setTimeout(() => setCopied(false), 1500);
   }
 
+  async function toggleStar() {
+    setStarring(true);
+    const next = !gen.favourite;
+    // Optimistic: the star should feel instant, and the worst case is one stale
+    // icon that the next load corrects.
+    setGen((p) => ({ ...p, favourite: next }));
+    try {
+      await setFavourite(gen.id, next);
+    } catch {
+      setGen((p) => ({ ...p, favourite: !next }));
+    } finally {
+      setStarring(false);
+    }
+  }
+
   return (
-    <article className="rounded-lg border border-ink-800 bg-ink-950/40 p-3">
+    <article className="border-l border-ink-800 pl-4 transition hover:border-ink-700">
       <header className="flex items-center gap-3">
-        <span className="font-mono text-xs tabular-nums text-ink-700">
+        <span className="font-mono text-[0.6875rem] text-ink-600">
           {String(index + 1).padStart(2, "0")}
         </span>
+
         <button
           type="button"
           disabled={starring}
@@ -108,83 +118,62 @@ export function TakeCard({
               ? "Kept. Pruning will not touch it."
               : "Keep this one when pruning the rest"
           }
-          onClick={async () => {
-            setStarring(true);
-            const next = !gen.favourite;
-            // Optimistic: the star should feel instant, and the worst case is
-            // one stale icon that the next load corrects.
-            setGen((p) => ({ ...p, favourite: next }));
-            try {
-              await setFavourite(gen.id, next);
-            } catch {
-              setGen((p) => ({ ...p, favourite: !next }));
-            } finally {
-              setStarring(false);
-            }
-          }}
-          className={`transition ${gen.favourite ? "text-amber-400" : "text-ink-700 hover:text-ink-400"}`}
+          onClick={() => void toggleStar()}
+          className={`text-sm leading-none transition ${
+            gen.favourite ? "text-warn" : "text-ink-700 hover:text-ink-400"
+          }`}
         >
           {gen.favourite ? "★" : "☆"}
         </button>
-        <span
-          className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-            STATUS_STYLES[gen.status] ?? STATUS_STYLES.queued
-          }`}
-        >
-          {gen.status}
-        </span>
+
         {gen.seed !== undefined && (
-          <span className="font-mono text-xs text-ink-700">seed {gen.seed}</span>
-        )}
-        {gen.qualityRetries > 0 && (
-          <span
-            className="font-mono text-xs text-amber-400/80"
-            title="The first take came back empty, so it was rolled again with a new seed"
-          >
-            rerolled
+          <span className="font-mono text-[0.6875rem] text-ink-600">
+            seed {gen.seed}
           </span>
         )}
-        {gen.task !== "generate" && (
-          <span
-            className="rounded border border-ink-800 px-1.5 py-0.5 font-mono text-xs text-ink-400"
-            title={`Made out of another take (${gen.task})`}
-          >
-            {gen.task}
-          </span>
-        )}
-        {gen.parentId && (
-          <span
-            className="font-mono text-xs text-ink-700"
-            title={`Rolled from ${gen.parentId}`}
-          >
-            ↳ re-roll
-          </span>
-        )}
+
+        <div className="ml-auto flex items-center gap-2 font-mono text-[0.6875rem]">
+          {gen.task !== "generate" && (
+            <span className="text-src-400">{gen.task}</span>
+          )}
+          {gen.qualityRetries > 0 && (
+            <span
+              className="text-warn"
+              title="The first take came back empty, so it was rolled again with a new seed"
+            >
+              rerolled
+            </span>
+          )}
+          {gen.parentId && (
+            <span className="text-ink-600" title={`Rolled from ${gen.parentId}`}>
+              re-roll
+            </span>
+          )}
+          {gen.status === "failed" && <span className="text-bad">failed</span>}
+        </div>
       </header>
 
       {running && (
         <div className="mt-3">
           <div
-            className="h-1.5 overflow-hidden rounded-full bg-ink-800"
+            className="h-px bg-ink-800"
             role="progressbar"
             aria-valuenow={Math.round(gen.progress)}
             aria-valuemin={0}
             aria-valuemax={100}
           >
             <div
-              className="h-full rounded-full bg-lyra-500 transition-[width] duration-500"
-              style={{ width: `${Math.max(4, gen.progress)}%` }}
+              className="h-px bg-gen-500 transition-[width] duration-500"
+              style={{ width: `${Math.max(3, gen.progress)}%` }}
             />
           </div>
-          <p className="mt-1.5 text-xs text-ink-400">
+          <p className="mt-2 font-mono text-[0.6875rem] text-ink-500">
             {gen.message || "waiting for a worker"}
           </p>
         </div>
       )}
 
-      {gen.status === "failed" && gen.error && (
-        <Failure gen={gen} />
-      )}
+      {gen.status === "failed" && gen.error && <Failure gen={gen} />}
 
       {gen.status === "succeeded" && (
         <div className="mt-3">
@@ -193,14 +182,12 @@ export function TakeCard({
       )}
 
       {detected && (
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-ink-700">The model reports:</span>
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="label">reported</span>
           {detected.bpm !== undefined && (
             <Chip label={`${Math.round(detected.bpm)} BPM`} title="Beats per minute — how fast it is" />
           )}
-          {detected.keyScale && (
-            <Chip label={detected.keyScale} title="The key it settled in" />
-          )}
+          {detected.keyScale && <Chip label={detected.keyScale} title="The key it settled in" />}
           {detected.timeSignature && (
             <Chip label={detected.timeSignature} title="How many beats to a bar" />
           )}
@@ -208,16 +195,16 @@ export function TakeCard({
             <button
               type="button"
               onClick={() => onPinDetected(detected)}
-              className="text-xs text-ink-400 underline underline-offset-2 transition hover:text-lyra-300"
+              className="text-[0.75rem] text-ink-500 underline underline-offset-2 transition hover:text-gen-400"
             >
-              Use these next
+              use these next
             </button>
           )}
         </div>
       )}
 
       {gen.status === "succeeded" && onAct && verbs.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-3 flex flex-wrap gap-2">
           {verbs.map((task) => (
             <button
               key={task}
@@ -227,7 +214,7 @@ export function TakeCard({
                 if (task !== "repaint") return onAct(gen, task);
                 setPickingRange((v) => !v);
               }}
-              className="rounded border border-ink-700 bg-ink-950/70 px-2.5 py-1 text-xs text-ink-400 transition hover:border-lyra-500 hover:text-lyra-300"
+              className="rounded border border-ink-800 px-2.5 py-1 text-[0.75rem] text-ink-400 transition hover:border-gen-700 hover:text-gen-400"
             >
               {TASK_LABELS[task]}
             </button>
@@ -246,51 +233,32 @@ export function TakeCard({
         />
       )}
 
-      <footer className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-        <button
-          type="button"
-          onClick={() => onRollAgain(gen)}
-          className="text-ink-400 underline underline-offset-2 transition hover:text-lyra-300"
-        >
-          Roll again
-        </button>
-        <button
-          type="button"
-          onClick={() => onStartFrom(recipe)}
-          className="text-ink-400 underline underline-offset-2 transition hover:text-lyra-300"
-        >
-          Start from this
-        </button>
+      <footer className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[0.6875rem] text-ink-600">
+        <Action onClick={() => onRollAgain(gen)}>roll again</Action>
+        <Action onClick={() => onStartFrom(recipe)}>start from this</Action>
         {gen.status === "succeeded" && (
           <a
             href={audioUrl(gen.id)}
             download={`lyra-${gen.id.slice(0, 8)}`}
-            className="text-ink-400 underline underline-offset-2 transition hover:text-lyra-300"
+            className="underline underline-offset-2 transition hover:text-ink-300"
           >
-            Download
+            download
           </a>
         )}
-        <button
-          type="button"
-          onClick={() => void exportTakes([gen.id])}
-          title="Audio plus a sidecar with the full recipe"
-          className="text-ink-400 underline underline-offset-2 transition hover:text-lyra-300"
-        >
-          Export
-        </button>
+        <Action onClick={() => void exportTakes([gen.id])}>export</Action>
         <button
           type="button"
           onClick={() => setShowRecipe((v) => !v)}
           aria-expanded={showRecipe}
-          className="ml-auto text-ink-700 transition hover:text-ink-400"
+          className="ml-auto transition hover:text-ink-300"
         >
-          Recipe {showRecipe ? "−" : "+"}
+          recipe {showRecipe ? "−" : "+"}
         </button>
       </footer>
 
       {showRecipe && (
-        <div className="mt-3 rounded border border-ink-800 bg-ink-950/60 p-3">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 font-mono text-xs">
+        <div className="mt-3 space-y-3 bg-ink-900 p-3">
+          <dl className="grid grid-cols-[5rem_1fr] gap-x-4 gap-y-1 font-mono text-[0.75rem]">
             <Row label="prompt" value={recipe.prompt} />
             {recipe.lyrics && <Row label="lyrics" value={recipe.lyrics} />}
             <Row label="provider" value={recipe.provider} />
@@ -300,26 +268,52 @@ export function TakeCard({
           </dl>
 
           {Object.keys(gen.meta ?? {}).length > 0 && (
-            <>
-              <p className="mt-3 mb-1 text-xs text-ink-700">
-                Reported by the provider
-              </p>
-              <pre className="overflow-x-auto font-mono text-xs text-ink-400">
+            <div>
+              <p className="label mb-1.5">reported by the provider</p>
+              <pre className="overflow-x-auto font-mono text-[0.75rem] leading-relaxed text-ink-500">
                 {JSON.stringify(gen.meta, null, 2)}
               </pre>
-            </>
+            </div>
           )}
 
           <button
             type="button"
-            onClick={copyRecipe}
-            className="mt-3 text-xs text-ink-400 underline underline-offset-2 transition hover:text-lyra-300"
+            onClick={() => void copyRecipe()}
+            className="font-mono text-[0.6875rem] text-ink-500 underline underline-offset-2 transition hover:text-gen-400"
           >
-            {copied ? "Copied" : "Copy recipe"}
+            {copied ? "copied" : "copy recipe"}
           </button>
         </div>
       )}
     </article>
+  );
+}
+
+function Action({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="underline underline-offset-2 transition hover:text-ink-300"
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * A detected value, glossed. These are the only place musical vocabulary
+ * appears, and it appears attached to audio the user already chose to listen
+ * to — which teaches the word instead of demanding it up front.
+ */
+function Chip({ label, title }: { label: string; title: string }) {
+  return (
+    <span
+      title={title}
+      className="cursor-help border-b border-dashed border-ink-700 font-mono text-[0.75rem] text-ink-400"
+    >
+      {label}
+    </span>
   );
 }
 
@@ -351,37 +345,21 @@ function Failure({ gen }: { gen: Generation }) {
   }
 
   return (
-    <div className="mt-3 rounded border border-red-900/50 bg-red-950/30 p-3">
+    <div className="mt-3 border-l-2 border-l-bad pl-3">
       {gen.errorHint && (
-        <p className="text-xs text-red-200">{gen.errorHint}</p>
+        <p className="text-[0.8125rem] leading-relaxed text-ink-300">{gen.errorHint}</p>
       )}
-      <pre className="mt-2 overflow-x-auto font-mono text-xs whitespace-pre-wrap text-red-300/90">
+      <pre className="mt-1.5 overflow-x-auto font-mono text-[0.75rem] leading-relaxed whitespace-pre-wrap text-bad">
         {gen.error}
       </pre>
       <button
         type="button"
-        onClick={copyReport}
-        className="mt-2 text-xs text-red-300/70 underline underline-offset-2 transition hover:text-red-200"
+        onClick={() => void copyReport()}
+        className="mt-2 font-mono text-[0.6875rem] text-ink-500 underline underline-offset-2 transition hover:text-ink-300"
       >
-        {copied ? "Copied" : "Copy for a bug report"}
+        {copied ? "copied" : "copy for a bug report"}
       </button>
     </div>
-  );
-}
-
-/**
- * A detected value, glossed. These are the only place musical vocabulary
- * appears in the UI, and it appears attached to audio the user already chose
- * to listen to — which teaches the word instead of demanding it up front.
- */
-function Chip({ label, title }: { label: string; title: string }) {
-  return (
-    <span
-      title={title}
-      className="cursor-help rounded border border-ink-800 bg-ink-900/60 px-2 py-0.5 font-mono text-xs text-ink-400"
-    >
-      {label}
-    </span>
   );
 }
 
@@ -408,37 +386,36 @@ function RangePicker({
   const valid = hi - lo >= 1;
 
   return (
-    <div className="mt-3 rounded border border-ink-800 bg-ink-950/60 p-3">
-      <p className="text-xs text-ink-400">
-        Redo from{" "}
-        <span className="font-mono text-ink-200">{lo.toFixed(0)}s</span> to{" "}
-        <span className="font-mono text-ink-200">{hi.toFixed(0)}s</span>. The
-        rest is kept.
+    <div className="mt-3 bg-ink-900 p-3">
+      <p className="font-mono text-[0.75rem] text-ink-400">
+        redo <span className="text-gen-400">{lo.toFixed(0)}s</span> →{" "}
+        <span className="text-gen-400">{hi.toFixed(0)}s</span>
+        <span className="text-ink-600"> · the rest is kept</span>
       </p>
-      <div className="mt-2 space-y-2">
+      <div className="mt-2.5 space-y-1.5">
         <input
           type="range" min={0} max={Math.max(1, Math.floor(max))} step={1}
           value={from} onChange={(e) => setFrom(Number(e.target.value))}
           aria-label="Start of the part to redo"
-          className="w-full accent-lyra-500"
+          className="w-full accent-gen-500"
         />
         <input
           type="range" min={0} max={Math.max(1, Math.floor(max))} step={1}
           value={to} onChange={(e) => setTo(Number(e.target.value))}
           aria-label="End of the part to redo"
-          className="w-full accent-lyra-500"
+          className="w-full accent-gen-500"
         />
       </div>
-      <div className="mt-2 flex gap-3 text-xs">
+      <div className="mt-2.5 flex gap-4 font-mono text-[0.6875rem]">
         <button
           type="button" disabled={!valid}
           onClick={() => onConfirm(lo, hi)}
-          className="text-lyra-300 underline underline-offset-2 disabled:opacity-40"
+          className="text-gen-400 underline underline-offset-2 disabled:text-ink-700 disabled:no-underline"
         >
-          Redo this part
+          redo this part
         </button>
-        <button type="button" onClick={onCancel} className="text-ink-700 hover:text-ink-400">
-          Cancel
+        <button type="button" onClick={onCancel} className="text-ink-600 hover:text-ink-400">
+          cancel
         </button>
       </div>
     </div>
@@ -448,8 +425,8 @@ function RangePicker({
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <>
-      <dt className="text-ink-700">{label}</dt>
-      <dd className="break-words whitespace-pre-wrap text-ink-200">{value}</dd>
+      <dt className="text-ink-600">{label}</dt>
+      <dd className="break-words whitespace-pre-wrap text-ink-300">{value}</dd>
     </>
   );
 }

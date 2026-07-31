@@ -251,11 +251,16 @@ func sineChordWAV(durationSec, rootHz float64, quality string) []byte {
 		}
 		sample /= float64(len(freqs))
 
-		gain := 1.0
+		// A slow swell and a pulse, so the rendered waveform shows dynamics
+		// rather than a flat brick. The mock is the first audio most people
+		// see here, and a waveform that never moves demonstrates nothing.
+		gain := 0.55 + 0.45*math.Sin(2*math.Pi*t/8)
+		gain *= 0.75 + 0.25*math.Pow(math.Abs(math.Sin(2*math.Pi*t*1.2)), 0.35)
+
 		if i < fade {
-			gain = float64(i) / float64(fade)
+			gain *= float64(i) / float64(fade)
 		} else if rem := frames - i; rem < fade {
-			gain = float64(rem) / float64(fade)
+			gain *= float64(rem) / float64(fade)
 		}
 
 		binary.Write(&buf, binary.LittleEndian, int16(sample*gain*0.35*math.MaxInt16))

@@ -1,33 +1,91 @@
 @import "tailwindcss";
 
+/*
+ * Studio graphite, not the usual blue-black.
+ *
+ * The neutrals carry a warm bias so the panel reads like equipment rather than
+ * a dashboard, and the off-white is the colour of silkscreen on a rack unit
+ * rather than pure white. Two accents encode provenance and nothing else:
+ * violet for audio a model made, teal for audio you brought. That distinction
+ * is the one thing a person should be able to see at a glance in a tool where
+ * half the material is synthetic.
+ */
 @theme {
-  --color-ink-950: oklch(0.16 0.015 285);
-  --color-ink-900: oklch(0.2 0.018 285);
-  --color-ink-800: oklch(0.26 0.02 285);
-  --color-ink-700: oklch(0.34 0.02 285);
-  --color-ink-400: oklch(0.66 0.015 285);
-  --color-ink-200: oklch(0.86 0.01 285);
+  --color-ink-950: #0f0e0d;
+  --color-ink-900: #161513;
+  --color-ink-850: #1c1a17;
+  --color-ink-800: #23201c;
+  --color-ink-700: #322e28;
+  --color-ink-600: #4a453d;
+  --color-ink-500: #6e675d;
+  --color-ink-400: #918a7e;
+  --color-ink-300: #b3ab9e;
+  --color-ink-100: #ece7dd;
 
-  --color-lyra-500: oklch(0.68 0.19 305);
-  --color-lyra-400: oklch(0.75 0.16 305);
-  --color-lyra-300: oklch(0.83 0.12 305);
+  /* Provenance. */
+  --color-gen-400: #b79cff;
+  --color-gen-500: #9878f5;
+  --color-gen-700: #4b3a86;
+  --color-src-400: #5fcfb4;
+  --color-src-700: #2b6b5c;
+
+  /* State. Kept muted: none of these should outshout the content. */
+  --color-live: #7bd88f;
+  --color-warn: #e5a54b;
+  --color-bad: #e4726a;
+
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
+/* The background lives on html as well as body. Body's background normally
+   propagates to the canvas, but not every renderer does it — headless Chrome
+   paints white margins — and a page whose background depends on propagation is
+   one screenshot away from looking broken. */
 html {
   color-scheme: dark;
+  background: var(--color-ink-950);
 }
 
 body {
-  background:
-    radial-gradient(60rem 40rem at 20% -10%, oklch(0.28 0.09 305 / 0.45), transparent 70%),
-    radial-gradient(50rem 35rem at 90% 0%, oklch(0.3 0.08 250 / 0.35), transparent 65%),
-    var(--color-ink-950);
-  color: var(--color-ink-200);
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-family: var(--font-sans);
   min-height: 100dvh;
+  /* Plex Sans sits a touch tight by default at UI sizes. */
+  letter-spacing: 0.005em;
 }
 
-/* Respect users who have asked for less motion; the progress bar is the only
-   thing here that animates continuously. */
+/*
+ * Data gets tabular figures everywhere. Seeds, timecodes and byte counts are
+ * read by comparison — they need to line up in a column.
+ */
+.font-mono {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* A silkscreen label: small, spaced, quiet. Used for field names and section
+   headers, which is what keeps them from competing with the content. */
+.label {
+  font-size: 0.6875rem;
+  line-height: 1;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--color-ink-500);
+}
+
+/* Focus has to be visible on a dark panel without a glowing halo. */
+:where(input, textarea, select, button, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-gen-400);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--color-gen-700);
+  color: var(--color-ink-100);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
