@@ -18,7 +18,17 @@ import {
   type Recipe,
   type Task,
 } from "@/lib/api";
+import { usePlayer } from "@/lib/player";
 import { Waveform } from "./Waveform";
+import {
+  ChevronDown,
+  Copy,
+  Download,
+  Pause,
+  Play,
+  Share2,
+  Star,
+} from "lucide-react";
 
 /**
  * One take: audio first, evidence second, actions last.
@@ -50,6 +60,8 @@ export function TakeCard({
   const [copied, setCopied] = useState(false);
   const [starring, setStarring] = useState(false);
   const [pickingRange, setPickingRange] = useState(false);
+  const player = usePlayer();
+  const isCurrent = player.current?.id === gen.id;
 
   useEffect(() => {
     if (isTerminal(gen.status)) return;
@@ -102,7 +114,13 @@ export function TakeCard({
   }
 
   return (
-    <article className="border-l border-ink-800 pl-4 transition hover:border-ink-700">
+    <article
+      className={`rounded-lg border p-3 transition ${
+        isCurrent
+          ? "border-gen-700 bg-ink-850"
+          : "border-ink-800 bg-ink-900 hover:border-ink-700"
+      }`}
+    >
       <header className="flex items-center gap-3">
         <span className="font-mono text-[0.6875rem] text-ink-600">
           {String(index + 1).padStart(2, "0")}
@@ -119,11 +137,11 @@ export function TakeCard({
               : "Keep this one when pruning the rest"
           }
           onClick={() => void toggleStar()}
-          className={`text-sm leading-none transition ${
+          className={`transition active:scale-90 ${
             gen.favourite ? "text-warn" : "text-ink-700 hover:text-ink-400"
           }`}
         >
-          {gen.favourite ? "★" : "☆"}
+          <Star size={13} fill={gen.favourite ? "currentColor" : "none"} />
         </button>
 
         {gen.seed !== undefined && (
@@ -176,8 +194,34 @@ export function TakeCard({
       {gen.status === "failed" && gen.error && <Failure gen={gen} />}
 
       {gen.status === "succeeded" && (
-        <div className="mt-3">
-          <Waveform url={audioUrl(gen.id)} />
+        <div className="mt-3 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => (isCurrent ? player.toggle() : player.play(gen))}
+            aria-label={isCurrent && player.playing ? "Pause" : "Play"}
+            className={`grid size-9 shrink-0 place-items-center rounded-full border transition active:scale-95 ${
+              isCurrent
+                ? "border-gen-500 bg-gen-500 text-ink-950"
+                : "border-ink-700 text-ink-300 hover:border-gen-500 hover:text-gen-400"
+            }`}
+          >
+            {isCurrent && player.playing ? (
+              <Pause size={14} fill="currentColor" />
+            ) : (
+              <Play size={14} fill="currentColor" className="ml-0.5" />
+            )}
+          </button>
+          <div className="min-w-0 flex-1">
+            <Waveform
+              url={audioUrl(gen.id)}
+              active={isCurrent}
+              currentTime={isCurrent ? player.time : 0}
+              onSeek={(seconds) => {
+                if (!isCurrent) player.play(gen);
+                player.seek(seconds);
+              }}
+            />
+          </div>
         </div>
       )}
 
@@ -233,26 +277,36 @@ export function TakeCard({
         />
       )}
 
-      <footer className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[0.6875rem] text-ink-600">
-        <Action onClick={() => onRollAgain(gen)}>roll again</Action>
-        <Action onClick={() => onStartFrom(recipe)}>start from this</Action>
+      <footer className="mt-3 flex flex-wrap items-center gap-1">
+        <Action onClick={() => onRollAgain(gen)} icon={<Copy size={13} />}>
+          Roll again
+        </Action>
+        <Action onClick={() => onStartFrom(recipe)} icon={<Share2 size={13} />}>
+          Start from this
+        </Action>
         {gen.status === "succeeded" && (
-          <a
+          <Action
             href={audioUrl(gen.id)}
             download={`lyra-${gen.id.slice(0, 8)}`}
-            className="underline underline-offset-2 transition hover:text-ink-300"
+            icon={<Download size={13} />}
           >
-            download
-          </a>
+            Download
+          </Action>
         )}
-        <Action onClick={() => void exportTakes([gen.id])}>export</Action>
+        <Action onClick={() => void exportTakes([gen.id])} icon={<Share2 size={13} />}>
+          Export
+        </Action>
         <button
           type="button"
           onClick={() => setShowRecipe((v) => !v)}
           aria-expanded={showRecipe}
-          className="ml-auto transition hover:text-ink-300"
+          className="ml-auto flex items-center gap-1 rounded px-2 py-1 font-mono text-[0.6875rem] text-ink-600 transition hover:bg-ink-850 hover:text-ink-300"
         >
-          recipe {showRecipe ? "−" : "+"}
+          recipe
+          <ChevronDown
+            size={12}
+            className={`transition-transform ${showRecipe ? "rotate-180" : ""}`}
+          />
         </button>
       </footer>
 
@@ -289,13 +343,33 @@ export function TakeCard({
   );
 }
 
-function Action({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+function Action({
+  onClick,
+  href,
+  download,
+  icon,
+  children,
+}: {
+  onClick?: () => void;
+  href?: string;
+  download?: string;
+  icon: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const style =
+    "flex items-center gap-1.5 rounded px-2 py-1 text-[0.75rem] text-ink-500 transition hover:bg-ink-850 hover:text-ink-100 active:scale-[0.98]";
+
+  if (href) {
+    return (
+      <a href={href} download={download} className={style}>
+        {icon}
+        {children}
+      </a>
+    );
+  }
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="underline underline-offset-2 transition hover:text-ink-300"
-    >
+    <button type="button" onClick={onClick} className={style}>
+      {icon}
       {children}
     </button>
   );

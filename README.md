@@ -11,7 +11,7 @@ That last part is the whole idea. ACE-Step tells you the seed it used, the promp
 its planner rewrote, and the tempo and key it detected, on every single call.
 Roughly forty frontends exist for it and none of them write any of that down.
 
-![Lyra's first screen: presets, a pre-filled prompt, model and length, take count, and the cost stated before you click](docs/media/first-screen.png)
+![Lyra: navigation and running totals on the left, the composer on the right — presets, a pre-filled prompt, model, length, take count, and the cost stated before you click](docs/media/first-screen.png)
 
 > The repository is `lyra-music` to keep it distinct from
 > [google/lyra](https://github.com/google/lyra), an unrelated speech codec. The
