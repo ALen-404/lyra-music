@@ -256,6 +256,14 @@ appeared in zero research domains — the same evidence profile as the cover art
 cut. It may well be right; it should be re-justified rather than inherited, and
 sequenced behind the editor it feeds.
 
+## Later
+
+- **Server-side waveform peaks.** Waveforms are drawn by decoding the audio in
+  the browser, so any environment without WebAudio decode shows an empty player
+  rather than saying why. Found while screenshotting in headless Chrome, which
+  is a niche case — but precomputing peaks at store time would also make
+  waveforms appear instantly instead of after a full download and decode.
+
 ## Open questions
 
 - **What is the real input schema of `lucataco/ace-step`?** Is the style field

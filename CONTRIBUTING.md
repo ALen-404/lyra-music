@@ -17,7 +17,7 @@ docker compose up -d postgres minio
 ```
 
 ```bash
-cd apps/api && DATABASE_URL='postgres://lyra:lyra@127.0.0.1:5432/lyra?sslmode=disable' \
+cd apps/api && DATABASE_URL='postgres://lyra:lyra@127.0.0.1:55432/lyra?sslmode=disable' \
   S3_ENDPOINT=127.0.0.1:9000 S3_ACCESS_KEY=lyraminio S3_SECRET_KEY=lyraminio \
   go run ./cmd/lyra-api
 ```
@@ -33,9 +33,12 @@ synthesises audio locally, so the queue, progress stream, storage path, and
 player all work offline and for free.
 
 **Use `127.0.0.1`, not `localhost`.** macOS resolves `localhost` to `::1` before
-Docker's wildcard bind, so a native Postgres or MinIO on your machine will
-silently shadow the container and produce errors that look like application bugs.
-If a port is taken, set `POSTGRES_PORT`, `MINIO_PORT`, or `MINIO_CONSOLE_PORT`.
+Docker's wildcard bind, so a native service on your machine can silently shadow
+the container and produce errors that look like application bugs.
+
+Postgres is published on **55432**, not 5432, so it does not collide with one you
+already run. Override `POSTGRES_PORT`, `LYRA_API_PORT` or `LYRA_WEB_PORT` if you
+need different ones.
 
 ## Before you open a pull request
 
