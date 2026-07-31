@@ -32,9 +32,11 @@ export function PasswordGate({ onUnlocked }: { onUnlocked: () => void }) {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5">
-      <h1 className="text-2xl font-semibold tracking-tight text-white">Lyra</h1>
-      <p className="mt-1.5 text-sm text-ink-400">
+    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-6">
+      <h1 className="text-[1.375rem] leading-none font-semibold tracking-[-0.02em] text-ink-100">
+        Lyra
+      </h1>
+      <p className="mt-2 text-[0.8125rem] text-ink-500">
         This instance is password protected.
       </p>
 
@@ -47,11 +49,11 @@ export function PasswordGate({ onUnlocked }: { onUnlocked: () => void }) {
           autoComplete="current-password"
           placeholder="Password"
           aria-label="Password"
-          className="w-full rounded-lg border border-ink-700 bg-ink-950/70 px-3 py-2 text-sm text-ink-200 outline-none placeholder:text-ink-700 focus:border-lyra-500"
+          className="w-full rounded border border-ink-800 bg-ink-900 px-3 py-2 text-[0.875rem] text-ink-100 outline-none placeholder:text-ink-600 focus:border-gen-500"
         />
 
         {error && (
-          <p role="alert" className="text-xs text-red-300">
+          <p role="alert" className="text-[0.75rem] text-bad">
             {error}
           </p>
         )}
@@ -59,15 +61,14 @@ export function PasswordGate({ onUnlocked }: { onUnlocked: () => void }) {
         <button
           type="submit"
           disabled={busy || !password}
-          className="w-full rounded-lg bg-lyra-500 px-4 py-2.5 text-sm font-medium text-ink-950 transition hover:bg-lyra-400 disabled:cursor-not-allowed disabled:opacity-40"
+          className="w-full rounded bg-gen-500 px-4 py-2.5 text-[0.875rem] font-medium text-ink-950 transition hover:bg-gen-400 disabled:cursor-not-allowed disabled:bg-ink-800 disabled:text-ink-600"
         >
           {busy ? "Checking…" : "Unlock"}
         </button>
       </form>
 
-      <p className="mt-6 text-xs text-ink-700">
-        Set by <code className="font-mono">LYRA_ACCESS_PASSWORD</code> on the
-        server.
+      <p className="mt-6 font-mono text-[0.6875rem] text-ink-600">
+        set by LYRA_ACCESS_PASSWORD on the server
       </p>
     </main>
   );

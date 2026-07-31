@@ -14,11 +14,12 @@ function relativeTime(iso: string): string {
 }
 
 /**
- * Takes that were requested together, under the prompt that produced them.
+ * One entry in the session log: the prompt that was asked for, and the takes it
+ * produced.
  *
- * Grouping is what makes several takes legible rather than a wall of
- * undifferentiated rows: the recipe is stated once, and the takes below it
- * differ only by seed.
+ * Stating the recipe once above the takes is what makes several of them legible
+ * rather than a wall of near-identical rows — they differ only by seed, so the
+ * thing they share belongs at the top, not repeated on each.
  */
 export function BatchGroup({
   batch,
@@ -41,19 +42,21 @@ export function BatchGroup({
   const done = batch.takes.filter((t) => t.status === "succeeded").length;
 
   return (
-    <section className="rounded-xl border border-ink-800 bg-ink-900/60 p-4 backdrop-blur">
-      <header className="mb-3">
-        <p className="text-sm text-ink-200">{first.prompt}</p>
-        <p className="mt-1 font-mono text-xs text-ink-700">
-          {first.provider} · {first.model} ·{" "}
-          {batch.takes.length > 1
-            ? `${done}/${batch.takes.length} takes`
-            : "1 take"}{" "}
-          · {relativeTime(first.createdAt)}
+    <section>
+      <header className="mb-4">
+        <p className="text-[0.9375rem] leading-snug text-ink-100">{first.prompt}</p>
+        <p className="mt-1.5 font-mono text-[0.6875rem] text-ink-600">
+          {first.provider}
+          <span className="text-ink-700"> · </span>
+          {first.model}
+          <span className="text-ink-700"> · </span>
+          {batch.takes.length > 1 ? `${done}/${batch.takes.length} takes` : "1 take"}
+          <span className="text-ink-700"> · </span>
+          {relativeTime(first.createdAt)}
         </p>
       </header>
 
-      <div className="space-y-2">
+      <div className="space-y-6">
         {batch.takes.map((take, i) => (
           <TakeCard
             key={take.id}
