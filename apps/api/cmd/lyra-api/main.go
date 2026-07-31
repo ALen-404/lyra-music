@@ -70,7 +70,7 @@ func run(log *slog.Logger) error {
 	// Local first — it is free and private, so when it is available it should
 	// be what a user lands on.
 	registry := provider.NewRegistry(
-		provider.NewACEStep(cfg.ACEStepURL, cfg.ACEStepToken),
+		provider.NewACEStep(cfg.ACEStepURL, cfg.ACEStepToken, cfg.ACEStepTasks),
 		provider.NewReplicate(cfg.ReplicateToken, cfg.ReplicateModels),
 		provider.NewMock(),
 	)
@@ -79,7 +79,8 @@ func run(log *slog.Logger) error {
 			"set REPLICATE_API_TOKEN for hosted models, or LYRA_ACESTEP_URL for a local one")
 	}
 	if cfg.ACEStepURL != "" {
-		log.Info("local provider configured", "acestep", cfg.ACEStepURL)
+		log.Info("local provider configured",
+			"acestep", cfg.ACEStepURL, "tasks", cfg.ACEStepTasks)
 	}
 
 	var wg sync.WaitGroup

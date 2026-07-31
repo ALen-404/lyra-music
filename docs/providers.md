@@ -181,6 +181,12 @@ type Validator interface {
 }
 ```
 
+Declare `Model.Tasks` for verbs beyond plain generation — `extend`, `repaint`,
+`cover`. A task that acts on audio arrives with `Request.Source`, a lazy opener
+so a provider that ignores it never pays to open it. **Only declare what you
+have confirmed works**: the UI hides verbs a model does not advertise, and a
+button that cannot work is worse than an absent one.
+
 Set `Model.CostPerRunUSD` when a published price exists. Leave it nil when it
 does not — the UI says "cost unknown" rather than showing a nil as zero, and a
 wrong number is worse than an absent one. Zero means genuinely free, as the

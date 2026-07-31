@@ -14,6 +14,34 @@ import (
 // The registry uses it to hide unusable providers from the catalog.
 var ErrNotConfigured = errors.New("provider is not configured")
 
+// Task is what a run is being asked to do. Every provider supports Generate;
+// the rest act on audio that already exists and are advertised per model, so
+// the UI can hide a verb rather than render a button that cannot work.
+type Task string
+
+const (
+	// TaskGenerate makes audio from a description. The baseline.
+	TaskGenerate Task = "generate"
+	// TaskExtend continues past the end of an existing take.
+	TaskExtend Task = "extend"
+	// TaskRepaint regenerates one span of an existing take, keeping the rest.
+	TaskRepaint Task = "repaint"
+	// TaskCover re-performs an existing take under a new description.
+	TaskCover Task = "cover"
+)
+
+// ActsOnAudio reports whether a task needs source audio to work on.
+func (t Task) ActsOnAudio() bool { return t != TaskGenerate && t != "" }
+
+// Valid guards against a task arriving from a request body.
+func (t Task) Valid() bool {
+	switch t {
+	case TaskGenerate, TaskExtend, TaskRepaint, TaskCover, "":
+		return true
+	}
+	return false
+}
+
 // Request is the provider-agnostic description of one generation.
 // Fields a provider does not understand are ignored by its input mapper.
 type Request struct {
@@ -23,6 +51,16 @@ type Request struct {
 	Model       string         `json:"model"`
 	Seed        *int64         `json:"seed,omitempty"`
 	Extra       map[string]any `json:"extra,omitempty"`
+
+	// Task defaults to TaskGenerate when empty.
+	Task Task `json:"task,omitempty"`
+	// Source opens the audio this task acts on. Nil unless Task.ActsOnAudio().
+	// A function rather than a reader so a provider that ignores it never pays
+	// to open it, and so it can be opened once the provider is ready to send.
+	Source func(ctx context.Context) (io.ReadCloser, error) `json:"-"`
+	// RangeStartSec and RangeEndSec bound the span a repaint replaces.
+	RangeStartSec float64 `json:"rangeStartSec,omitempty"`
+	RangeEndSec   float64 `json:"rangeEndSec,omitempty"`
 }
 
 // Progress is emitted while a generation runs. Percent is best-effort: hosted
@@ -64,6 +102,24 @@ type Model struct {
 	// web page, not in an API. A nil must never be shown as zero — "we do not
 	// know" and "it is free" are different claims.
 	CostPerRunUSD *float64 `json:"costPerRunUsd,omitempty"`
+
+	// Tasks this model can perform beyond plain generation. Empty means
+	// generate-only, which is the honest default: a verb should appear only
+	// where it works, and a dead button is worse than an absent one.
+	Tasks []Task `json:"tasks,omitempty"`
+}
+
+// Supports reports whether this model can perform a task.
+func (m Model) Supports(t Task) bool {
+	if t == TaskGenerate || t == "" {
+		return true
+	}
+	for _, have := range m.Tasks {
+		if have == t {
+			return true
+		}
+	}
+	return false
 }
 
 // Validator is implemented by providers that can check their own credentials

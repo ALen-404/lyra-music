@@ -183,6 +183,28 @@ has gone missing — a recipe is worth keeping either way. Every market leader
 moved backwards on ownership within a year, so this is the one thing that must
 never acquire a condition.
 
+**Act on a take.** ✅ Three verbs, named for what they do rather than what the
+model calls them: *Make it longer*, *Redo a part*, *Same song, new style*.
+
+The gating piece was capability flags. `Model.Tasks` declares what a backend can
+do, and a verb renders only where it works — a dead button is worse than an
+absent one, and would land hardest on the zero-GPU majority whose models are
+generate-only.
+
+ACE-Step's verbs are **opt-in** via `LYRA_ACESTEP_TASKS`. It documents these
+task types, but whether a given build exposes an audio input over REST is not
+something we can confirm without spending an operator's time finding out, so the
+default advertises nothing unverified. The offline mock implements all three,
+which is what makes the whole path testable with no GPU and no key.
+
+`source_id` is deliberately separate from `parent_id`: "made out of that" is a
+different relationship from "rolled from that", and only the former means the
+source's audio is an input.
+
+Found while building it: the audio assertions compared a repaint's output
+against the full requested duration, so every repaint failed as "truncated".
+The expected length now depends on the task.
+
 **A documented API and a CLI.** ✅ [`docs/openapi.yaml`](openapi.yaml) covers
 every route, checked against the router. It is `/api`, not `/api/v1`, and says
 so: the composition format is still moving, and publishing a versioned contract
@@ -210,9 +232,7 @@ promise of stems.
 - **Rename and auto-titles** — deliberately not built. The batch header already
   shows the prompt that produced the takes, which is the natural title; a
   rename field is surface without a demonstrated need. Revisit if anyone asks.
-- **Act on a take** — the last thing from the original list still standing.
-  Needs capability flags on `Model` so the UI can hide verbs a backend does not
-  support rather than rendering dead buttons.
+*(Nothing outstanding from the original list.)*
 
 ## Cut, and why
 

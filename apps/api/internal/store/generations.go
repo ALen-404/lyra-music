@@ -59,22 +59,33 @@ type Generation struct {
 	// zero — "we do not know" and "it is free" are different claims.
 	CostEstimateUSD *float64 `json:"costEstimateUsd,omitempty"`
 	// Favourite marks a take as one to keep when pruning.
-	Favourite bool      `json:"favourite"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Favourite bool `json:"favourite"`
+	// Task is what this run was asked to do: generate, extend, repaint, cover.
+	Task string `json:"task"`
+	// SourceID is the take whose audio this one was made out of, which is a
+	// different relationship from ParentID's "rolled from": the source is an
+	// input, not an earlier attempt.
+	SourceID      *uuid.UUID `json:"sourceId,omitempty"`
+	RangeStartSec *float64   `json:"rangeStartSec,omitempty"`
+	RangeEndSec   *float64   `json:"rangeEndSec,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
 }
 
 const generationCols = `id, project_id, prompt, lyrics, provider, model, params,
 	status, progress, message, error, audio_key, duration_sec, attempt,
 	seed, parent_id, batch_id, meta, quality_retries, cost_estimate_usd,
-	favourite, created_at, updated_at`
+	favourite, task, source_id, range_start_sec, range_end_sec,
+	created_at, updated_at`
 
 func scanGeneration(row pgx.Row) (*Generation, error) {
 	var g Generation
 	err := row.Scan(&g.ID, &g.ProjectID, &g.Prompt, &g.Lyrics, &g.Provider, &g.Model,
 		&g.Params, &g.Status, &g.Progress, &g.Message, &g.Error, &g.AudioKey,
 		&g.DurationSec, &g.Attempt, &g.Seed, &g.ParentID, &g.BatchID, &g.Meta,
-		&g.QualityRetries, &g.CostEstimateUSD, &g.Favourite, &g.CreatedAt, &g.UpdatedAt)
+		&g.QualityRetries, &g.CostEstimateUSD, &g.Favourite,
+		&g.Task, &g.SourceID, &g.RangeStartSec, &g.RangeEndSec,
+		&g.CreatedAt, &g.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -100,6 +111,11 @@ type NewGeneration struct {
 	// CostEstimateUSD is the catalogue price at the moment of queueing. Nil
 	// when the price is unknown.
 	CostEstimateUSD *float64
+
+	Task          string
+	SourceID      *uuid.UUID
+	RangeStartSec *float64
+	RangeEndSec   *float64
 }
 
 // MintSeed returns a fresh seed for a generation.
@@ -133,11 +149,13 @@ func (s *Store) CreateGeneration(ctx context.Context, in NewGeneration) (*Genera
 	return scanGeneration(s.Pool.QueryRow(ctx, `
 		insert into generations
 			(project_id, prompt, lyrics, provider, model, params, seed,
-			 parent_id, batch_id, cost_estimate_usd)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			 parent_id, batch_id, cost_estimate_usd,
+			 task, source_id, range_start_sec, range_end_sec)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		returning `+generationCols,
 		in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw,
-		*seed, in.ParentID, in.BatchID, in.CostEstimateUSD))
+		*seed, in.ParentID, in.BatchID, in.CostEstimateUSD,
+		taskOrDefault(in.Task), in.SourceID, in.RangeStartSec, in.RangeEndSec))
 }
 
 // CreateBatch queues count takes of the same recipe. They share a batch_id and
@@ -181,11 +199,13 @@ func (s *Store) CreateBatch(ctx context.Context, in NewGeneration, count int) ([
 		g, err := scanGeneration(tx.QueryRow(ctx, `
 			insert into generations
 				(project_id, prompt, lyrics, provider, model, params, seed,
-				 parent_id, batch_id, cost_estimate_usd)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+				 parent_id, batch_id, cost_estimate_usd,
+				 task, source_id, range_start_sec, range_end_sec)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 			returning `+generationCols,
 			in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw,
-			seed, in.ParentID, batchID, in.CostEstimateUSD))
+			seed, in.ParentID, batchID, in.CostEstimateUSD,
+			taskOrDefault(in.Task), in.SourceID, in.RangeStartSec, in.RangeEndSec))
 		if err != nil {
 			return nil, err
 		}
@@ -196,6 +216,14 @@ func (s *Store) CreateBatch(ctx context.Context, in NewGeneration, count int) ([
 		return nil, err
 	}
 	return out, nil
+}
+
+// taskOrDefault keeps the column non-null without making every caller say so.
+func taskOrDefault(t string) string {
+	if t == "" {
+		return "generate"
+	}
+	return t
 }
 
 func (s *Store) GetGeneration(ctx context.Context, id uuid.UUID) (*Generation, error) {

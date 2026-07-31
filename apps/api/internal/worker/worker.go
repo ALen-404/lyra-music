@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -117,6 +118,32 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 		// the same recipe rather than quietly becoming a different take.
 		Seed:  g.Seed,
 		Extra: extraFromParams(g.Params),
+		Task:  provider.Task(g.Task),
+	}
+
+	// A task that acts on audio is handed a lazy opener rather than a reader,
+	// so a provider that ignores the source never pays to open it, and the
+	// object is not held open while a request queues upstream.
+	if req.Task.ActsOnAudio() {
+		key, err := w.sourceKey(ctx, g)
+		if err != nil {
+			// A missing source will not appear on retry.
+			w.fail(ctx, g, err, false)
+			return
+		}
+		req.Source = func(ctx context.Context) (io.ReadCloser, error) {
+			obj, err := w.Storage.Open(ctx, key)
+			if err != nil {
+				return nil, err
+			}
+			return obj.Body, nil
+		}
+		if g.RangeStartSec != nil {
+			req.RangeStartSec = *g.RangeStartSec
+		}
+		if g.RangeEndSec != nil {
+			req.RangeEndSec = *g.RangeEndSec
+		}
 	}
 
 	var lastWrite time.Time
@@ -154,7 +181,7 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 	}
 
 	report := inspector.Report()
-	if problem := report.Check(req.DurationSec); problem != nil {
+	if problem := report.Check(expectedSeconds(req)); problem != nil {
 		// The object is already written but the row will never reference it,
 		// so nothing downstream could ever clean it up. Remove it here or it
 		// is orphaned for good.
@@ -187,6 +214,45 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 	}
 	w.Log.Info("generation succeeded",
 		"id", g.ID, "key", key, "seed", g.Seed, "took", time.Since(started))
+}
+
+// expectedSeconds is how long the output should be, which is not the same as
+// what was requested once a task acts on existing audio: a repaint returns only
+// the span it replaced. Comparing that against the full requested duration
+// would fail every repaint as "truncated".
+func expectedSeconds(req provider.Request) float64 {
+	switch req.Task {
+	case provider.TaskRepaint:
+		if req.RangeEndSec > req.RangeStartSec {
+			return req.RangeEndSec - req.RangeStartSec
+		}
+		// Without a usable range there is nothing to compare against, so skip
+		// the length check rather than invent an expectation.
+		return 0
+	case provider.TaskExtend:
+		// An extension is longer than the source by an amount only the model
+		// decides, so a floor is the only honest expectation.
+		return req.DurationSec
+	default:
+		return req.DurationSec
+	}
+}
+
+// sourceKey resolves the audio a task acts on, refusing early and clearly when
+// the source has gone: a take built from audio nobody can find is not something
+// to discover halfway through a paid run.
+func (w *Worker) sourceKey(ctx context.Context, g *store.Generation) (string, error) {
+	if g.SourceID == nil {
+		return "", fmt.Errorf("task %q needs a source take and none was recorded", g.Task)
+	}
+	src, err := w.Store.GetGeneration(ctx, *g.SourceID)
+	if err != nil {
+		return "", fmt.Errorf("source take %s is gone: %w", *g.SourceID, err)
+	}
+	if src.AudioKey == nil {
+		return "", fmt.Errorf("source take %s has no audio", src.ID)
+	}
+	return *src.AudioKey, nil
 }
 
 // rerollForQuality gives a take that came back silent or truncated exactly one
