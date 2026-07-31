@@ -83,6 +83,14 @@ export function TakeCard({
         {gen.seed !== undefined && (
           <span className="font-mono text-xs text-ink-700">seed {gen.seed}</span>
         )}
+        {gen.qualityRetries > 0 && (
+          <span
+            className="font-mono text-xs text-amber-400/80"
+            title="The first take came back empty, so it was rolled again with a new seed"
+          >
+            rerolled
+          </span>
+        )}
         {gen.parentId && (
           <span
             className="font-mono text-xs text-ink-700"
@@ -114,9 +122,7 @@ export function TakeCard({
       )}
 
       {gen.status === "failed" && gen.error && (
-        <p className="mt-3 rounded bg-red-950/40 px-3 py-2 font-mono text-xs break-words text-red-300">
-          {gen.error}
-        </p>
+        <Failure gen={gen} />
       )}
 
       {gen.status === "succeeded" && (
@@ -191,6 +197,52 @@ export function TakeCard({
         </div>
       )}
     </article>
+  );
+}
+
+/**
+ * A failure, in full. The provider's own words are never replaced with
+ * something friendlier — our users can read them, and the copy button turns a
+ * failure into a bug report that already contains what we would have to ask for.
+ */
+function Failure({ gen }: { gen: Generation }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copyReport() {
+    const report = [
+      `Lyra generation failed`,
+      ``,
+      `provider: ${gen.provider}`,
+      `model:    ${gen.model}`,
+      `job:      ${gen.id}`,
+      `seed:     ${gen.seed ?? "—"}`,
+      `attempt:  ${gen.attempt}${gen.qualityRetries ? ` (+${gen.qualityRetries} quality rerolls)` : ""}`,
+      `duration: ${gen.params?.durationSec ?? "—"}s`,
+      ``,
+      `error:`,
+      gen.error ?? "",
+    ].join("\n");
+    await navigator.clipboard.writeText(report);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div className="mt-3 rounded border border-red-900/50 bg-red-950/30 p-3">
+      {gen.errorHint && (
+        <p className="text-xs text-red-200">{gen.errorHint}</p>
+      )}
+      <pre className="mt-2 overflow-x-auto font-mono text-xs whitespace-pre-wrap text-red-300/90">
+        {gen.error}
+      </pre>
+      <button
+        type="button"
+        onClick={copyReport}
+        className="mt-2 text-xs text-red-300/70 underline underline-offset-2 transition hover:text-red-200"
+      >
+        {copied ? "Copied" : "Copy for a bug report"}
+      </button>
+    </div>
   );
 }
 

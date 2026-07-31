@@ -95,14 +95,30 @@ test that generates a take through the offline provider and asserts the bytes
 are a real WAV — then asserts that the API refuses to boot while publicly bound
 without a password.
 
-**4. Honest failures.** Validate the API key against `GET /v1/account` when it is
-saved. Map upstream status and error codes to one sentence and one action, with
-a real default for the cases the upstream taxonomy misses. **Never swallow the
-provider's own error text**; show the phase it died in next to a "copy for bug
-report" button. Before a job is marked succeeded, four cheap assertions: it
-decodes, its peak is finite, its peak is above a silence floor, its duration is
-within tolerance. On failure retry once with a new seed and *say so visibly* —
-on BYOK every retry spends the user's money.
+**4. Honest failures.** ✅ **Done.**
+
+`GET /api/providers/{name}/check` validates credentials against the provider
+rather than waiting for a generation to fail, and distinguishes a rejected key
+from a machine that cannot reach the internet — otherwise the same symptom.
+
+Provider failures are now a structured `APIError` carrying the status, the
+provider's own code, the phase it died in, and the **untruncated upstream body**.
+The UI shows all of it, with a "copy for a bug report" button that bundles
+provider, model, job id, seed, attempt count and duration. A one-sentence hint
+is derived from status, code, or text, with a real default because Replicate
+calls its own taxonomy incomplete — and the hint is derived on read, never
+stored, so improving the map improves generations that already failed.
+
+Audio is asserted as it streams to storage: it must be non-empty, decode, carry
+finite samples, peak above a silence floor, and last at least half the requested
+duration. Pure Go — the API image is distroless, and ffmpeg would be several
+hundred megabytes for checks a few hundred lines can make; the cost is that
+sample-level analysis covers PCM WAV, with other formats getting size checks
+only. A take that fails gets exactly one more roll with a new seed, and the
+message says so, because on BYOK a silent retry spends the user's money.
+
+A visitor with only the offline provider now gets told what it is, what it is
+not, and where to get a token.
 
 **5. Starter presets as data.** Six to eight JSON files in `presets/`, loaded
 from disk at runtime and open to pull requests, carrying only fields both

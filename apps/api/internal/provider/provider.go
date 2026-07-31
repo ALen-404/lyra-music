@@ -60,6 +60,13 @@ type Model struct {
 	SupportsLyrics bool    `json:"supportsLyrics"`
 }
 
+// Validator is implemented by providers that can check their own credentials
+// without running a generation. Optional: a provider that cannot is simply not
+// checked, which is different from failing a check.
+type Validator interface {
+	Validate(ctx context.Context) error
+}
+
 // Provider is a source of generated audio.
 type Provider interface {
 	// Name is the stable identifier persisted on each generation row.

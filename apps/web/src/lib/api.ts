@@ -61,6 +61,10 @@ export interface Generation {
   meta: Record<string, unknown>;
   /** What was asked for, including provider-specific knobs. */
   params: Record<string, unknown> & { durationSec?: number };
+  /** Rolls spent because the audio failed its checks. */
+  qualityRetries: number;
+  /** One sentence on what to do about `error`. Derived by the server on read. */
+  errorHint?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -204,6 +208,18 @@ export interface SessionState {
 }
 
 export const getSession = () => request<SessionState>("/api/session");
+
+export interface ProviderCheck {
+  provider: string;
+  ok: boolean;
+  checked?: boolean;
+  error?: string;
+  hint?: string;
+}
+
+/** Asks the server whether a provider's credentials actually work. */
+export const checkProvider = (name: string) =>
+  request<ProviderCheck>(`/api/providers/${name}/check`);
 
 export const logIn = (password: string) =>
   request<{ authenticated: boolean }>("/api/session", {

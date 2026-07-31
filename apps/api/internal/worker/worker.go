@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ALen-404/lyra-music/apps/api/internal/audio"
 	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
 	"github.com/ALen-404/lyra-music/apps/api/internal/storage"
 	"github.com/ALen-404/lyra-music/apps/api/internal/store"
@@ -29,6 +30,10 @@ const (
 	// Floor between two progress writes, so a chatty provider cannot turn into
 	// a write storm on the notify channel.
 	progressInterval = 900 * time.Millisecond
+	// How many times a take may be rolled again because its audio failed an
+	// assertion. One: on a metered provider every retry spends the user's
+	// money, and a model that returned silence twice is telling you something.
+	maxQualityRetries = 1
 )
 
 type Worker struct {
@@ -139,11 +144,36 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 	defer res.Audio.Close()
 
 	key := fmt.Sprintf("generations/%s.%s", g.ID, res.Ext)
+	// The audio is analysed as it streams to storage, so nothing is buffered
+	// and nothing has to be read back out.
+	inspector := audio.NewInspector(res.Audio)
 	// Size is unknown: providers stream the download without Content-Length.
-	if err := w.Storage.Put(ctx, key, res.Audio, -1, res.ContentType); err != nil {
+	if err := w.Storage.Put(ctx, key, inspector, -1, res.ContentType); err != nil {
 		w.fail(ctx, g, err, true)
 		return
 	}
+
+	report := inspector.Report()
+	if problem := report.Check(req.DurationSec); problem != nil {
+		w.rerollForQuality(ctx, g, problem)
+		return
+	}
+
+	// What the assertions actually measured, so a suspicious take can be
+	// checked afterwards rather than argued about.
+	if res.Meta == nil {
+		res.Meta = map[string]any{}
+	}
+	if report.Analysed {
+		res.Meta["measured"] = map[string]any{
+			"peak":        report.Peak,
+			"durationSec": report.DurationSec,
+			"sampleRate":  report.SampleRate,
+			"channels":    report.Channels,
+		}
+	}
+	res.Meta["bytes"] = report.Bytes
+	res.Meta["format"] = report.Format
 
 	if err := w.Store.SucceedGeneration(ctx, g.ID, key, res.DurationSec, res.Meta); err != nil {
 		w.Log.Error("could not mark generation succeeded", "id", g.ID, "err", err)
@@ -151,6 +181,31 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 	}
 	w.Log.Info("generation succeeded",
 		"id", g.ID, "key", key, "seed", g.Seed, "took", time.Since(started))
+}
+
+// rerollForQuality gives a take that came back silent or truncated exactly one
+// more roll with a new seed, and says so where the user can see it. A silent
+// retry would spend their money without telling them.
+func (w *Worker) rerollForQuality(ctx context.Context, g *store.Generation, problem error) {
+	reason := fmt.Sprintf("take came back empty (%v) — rolling again with a new seed", problem)
+
+	requeued, err := w.Store.RequeueForQuality(ctx, g.ID, reason, maxQualityRetries)
+	if err != nil {
+		w.Log.Error("could not requeue for quality", "id", g.ID, "err", err)
+		return
+	}
+	if requeued {
+		w.Log.Warn("audio failed its checks, rolling again",
+			"id", g.ID, "problem", problem)
+		return
+	}
+
+	// Budget spent. Fail with the assertion's own words rather than a retry
+	// nobody asked for.
+	w.Log.Error("audio failed its checks after a retry", "id", g.ID, "problem", problem)
+	if err := w.Store.FailGeneration(ctx, g.ID, problem, false, w.MaxAttempts); err != nil {
+		w.Log.Error("could not record failure", "id", g.ID, "err", err)
+	}
 }
 
 func (w *Worker) fail(ctx context.Context, g *store.Generation, cause error, retry bool) {
