@@ -46,21 +46,28 @@ type Generation struct {
 	ParentID *uuid.UUID `json:"parentId,omitempty"`
 	BatchID  *uuid.UUID `json:"batchId,omitempty"`
 	// Meta is whatever the provider reported about what it actually did.
-	Meta      json.RawMessage `json:"meta"`
-	CreatedAt time.Time       `json:"createdAt"`
-	UpdatedAt time.Time       `json:"updatedAt"`
+	Meta json.RawMessage `json:"meta"`
+	// QualityRetries counts rolls spent because the output failed an audio
+	// assertion, kept apart from Attempt so transient and quality failures do
+	// not consume each other's budget.
+	QualityRetries int `json:"qualityRetries"`
+	// ErrorHint is derived on read, never stored: improving the mapping should
+	// improve old rows too.
+	ErrorHint string    `json:"errorHint,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 const generationCols = `id, project_id, prompt, lyrics, provider, model, params,
 	status, progress, message, error, audio_key, duration_sec, attempt,
-	seed, parent_id, batch_id, meta, created_at, updated_at`
+	seed, parent_id, batch_id, meta, quality_retries, created_at, updated_at`
 
 func scanGeneration(row pgx.Row) (*Generation, error) {
 	var g Generation
 	err := row.Scan(&g.ID, &g.ProjectID, &g.Prompt, &g.Lyrics, &g.Provider, &g.Model,
 		&g.Params, &g.Status, &g.Progress, &g.Message, &g.Error, &g.AudioKey,
 		&g.DurationSec, &g.Attempt, &g.Seed, &g.ParentID, &g.BatchID, &g.Meta,
-		&g.CreatedAt, &g.UpdatedAt)
+		&g.QualityRetries, &g.CreatedAt, &g.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -288,4 +295,24 @@ func (s *Store) FailGeneration(ctx context.Context, id uuid.UUID, cause error, r
 		where id = $1`,
 		id, fmt.Sprint(cause), retry, maxAttempts, StatusQueued, StatusFailed)
 	return err
+}
+
+// RequeueForQuality sends a take back to the queue with a fresh seed after its
+// output failed an audio assertion, and says so in the message so the retry is
+// visible rather than silent — on BYOK each one spends the user's money.
+//
+// Reports whether the take was actually requeued; false means the budget is
+// spent and the caller should fail it.
+func (s *Store) RequeueForQuality(ctx context.Context, id uuid.UUID, reason string, maxQualityRetries int) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		update generations
+		set status = $2, seed = $3, quality_retries = quality_retries + 1,
+		    progress = 0, message = $4, error = null,
+		    locked_at = null, updated_at = now()
+		where id = $1 and quality_retries < $5`,
+		id, StatusQueued, MintSeed(), reason, maxQualityRetries)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

@@ -131,7 +131,9 @@ export default function Home() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  const noProviders = catalog !== null && catalog.length === 0;
+  // The mock is always registered, so "no real provider" is the useful signal.
+  const onlyMock =
+    catalog !== null && catalog.every((entry) => entry.provider === "mock");
 
   if (locked) {
     return <PasswordGate onUnlocked={() => setReloadKey((k) => k + 1)} />;
@@ -154,11 +156,25 @@ export default function Home() {
         </Banner>
       )}
 
-      {noProviders && (
+      {onlyMock && (
         <Banner tone="warn">
-          No provider is configured. Set{" "}
-          <code className="font-mono">REPLICATE_API_TOKEN</code> in your{" "}
-          <code className="font-mono">.env</code> and restart the API.
+          <p className="font-medium">You are on the offline model.</p>
+          <p className="mt-1 opacity-90">
+            It synthesises a chord locally so you can see the whole pipeline
+            work — queue, progress, waveform, download — but it is not music.
+            For that, put a{" "}
+            <a
+              href="https://replicate.com/account/api-tokens"
+              className="underline underline-offset-2"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Replicate token
+            </a>{" "}
+            in <code className="font-mono">REPLICATE_API_TOKEN</code> and restart
+            the API. Generation is billed to your own account; Lyra never proxies
+            it.
+          </p>
         </Banner>
       )}
 

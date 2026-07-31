@@ -163,7 +163,7 @@ func (r *Replicate) Generate(ctx context.Context, req Request, onProgress func(P
 	}
 
 	onProgress(Progress{Percent: 5, Message: "submitting to replicate"})
-	pred, err := r.do(ctx, http.MethodPost, url, body)
+	pred, err := r.do(ctx, http.MethodPost, url, "submitting", body)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +200,12 @@ func (r *Replicate) Generate(ctx context.Context, req Request, onProgress func(P
 			}
 			return res, nil
 		case "failed", "canceled":
-			return nil, fmt.Errorf("replicate prediction %s: %v", pred.Status, pred.Error)
+			return nil, &APIError{
+				Provider: "replicate",
+				Phase:    "generating",
+				Raw:      fmt.Sprintf("prediction %s: %v", pred.Status, pred.Error),
+				Code:     codeFromMessage(fmt.Sprint(pred.Error)),
+			}
 		}
 
 		select {
@@ -208,7 +213,7 @@ func (r *Replicate) Generate(ctx context.Context, req Request, onProgress func(P
 			// Best effort: stop paying for work nobody is waiting on.
 			if pred.URLs.Cancel != "" {
 				cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				_, _ = r.do(cctx, http.MethodPost, pred.URLs.Cancel, nil)
+				_, _ = r.do(cctx, http.MethodPost, pred.URLs.Cancel, "cancelling", nil)
 				cancel()
 			}
 			return nil, ctx.Err()
@@ -220,14 +225,14 @@ func (r *Replicate) Generate(ctx context.Context, req Request, onProgress func(P
 		}
 		onProgress(Progress{Percent: pct, Message: pred.Status})
 
-		pred, err = r.do(ctx, http.MethodGet, pollURL, nil)
+		pred, err = r.do(ctx, http.MethodGet, pollURL, "polling", nil)
 		if err != nil {
 			return nil, err
 		}
 	}
 }
 
-func (r *Replicate) do(ctx context.Context, method, url string, body any) (*predictionResp, error) {
+func (r *Replicate) do(ctx context.Context, method, url, phase string, body any) (*predictionResp, error) {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -254,7 +259,13 @@ func (r *Replicate) do(ctx context.Context, method, url string, body any) (*pred
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("replicate %s %s: %s: %s", method, url, resp.Status, strings.TrimSpace(string(raw)))
+		return nil, &APIError{
+			Provider: "replicate",
+			Status:   resp.StatusCode,
+			Code:     extractCode(raw),
+			Raw:      strings.TrimSpace(string(raw)),
+			Phase:    phase,
+		}
 	}
 
 	var pred predictionResp
@@ -331,4 +342,63 @@ func (r *Replicate) download(ctx context.Context, output any, durationSec float6
 		Audio: resp.Body, ContentType: ct, Ext: ext,
 		DurationSec: durationSec, Meta: meta,
 	}, nil
+}
+
+// Validate checks the token against the provider rather than waiting for the
+// first generation to fail. It distinguishes "your key is wrong" from "this
+// machine cannot reach the internet", which are the same symptom otherwise.
+func (r *Replicate) Validate(ctx context.Context) error {
+	if !r.Configured() {
+		return ErrNotConfigured
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, replicateAPI+"/account", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+r.Token)
+
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		// A transport error is not an authentication verdict, and must not be
+		// reported as one.
+		return fmt.Errorf("could not reach replicate: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		return &APIError{
+			Provider: "replicate", Status: resp.StatusCode, Phase: "checking the key",
+			Raw: strings.TrimSpace(string(raw)),
+		}
+	}
+	return nil
+}
+
+// extractCode pulls a provider error code out of a JSON error body. Replicate
+// does not always send one, which is why Hint falls back to the status.
+func extractCode(raw []byte) string {
+	var body struct {
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
+		Title  string `json:"title"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return ""
+	}
+	if body.Code != "" {
+		return body.Code
+	}
+	return codeFromMessage(body.Detail + " " + body.Title)
+}
+
+// codeFromMessage recovers a code that was only mentioned in prose, which is
+// how prediction failures usually arrive.
+func codeFromMessage(msg string) string {
+	for _, code := range []string{"E1001", "E6716", "E8367", "E8765"} {
+		if strings.Contains(msg, code) {
+			return code
+		}
+	}
+	return ""
 }

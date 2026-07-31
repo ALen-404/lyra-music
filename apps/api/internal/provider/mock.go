@@ -70,6 +70,27 @@ func (m *Mock) Generate(ctx context.Context, req Request, onProgress func(Progre
 	root, quality := chordFromSeed(seed)
 	meta := buildMeta(seed, root, quality, req.Extra)
 
+	// Extra["mockFailure"] makes the mock emit output that should fail Lyra's
+	// own audio assertions, so that safety net is testable without waiting for
+	// a real provider to misbehave.
+	switch req.Extra["mockFailure"] {
+	case "silence":
+		return &Result{
+			Audio:       io.NopCloser(bytes.NewReader(silentWAV(dur))),
+			ContentType: "audio/wav", Ext: "wav", DurationSec: dur, Meta: meta,
+		}, nil
+	case "truncated":
+		return &Result{
+			Audio:       io.NopCloser(bytes.NewReader(sineChordWAV(dur*0.1, root, quality))),
+			ContentType: "audio/wav", Ext: "wav", DurationSec: dur, Meta: meta,
+		}, nil
+	case "empty":
+		return &Result{
+			Audio:       io.NopCloser(bytes.NewReader(nil)),
+			ContentType: "audio/wav", Ext: "wav", DurationSec: dur, Meta: meta,
+		}, nil
+	}
+
 	return &Result{
 		Audio:       io.NopCloser(bytes.NewReader(sineChordWAV(dur, root, quality))),
 		ContentType: "audio/wav",
@@ -94,6 +115,12 @@ func buildMeta(seed int64, root float64, quality string, extra map[string]any) m
 		meta["extraReceived"] = extra
 	}
 	return meta
+}
+
+// silentWAV is a well-formed file containing nothing audible — the exact shape
+// of the failure that matters, since it reports success at every other layer.
+func silentWAV(durationSec float64) []byte {
+	return sineChordWAV(durationSec, 0, "minor")
 }
 
 // chordFromSeed maps a seed to a root frequency and a chord quality, so that

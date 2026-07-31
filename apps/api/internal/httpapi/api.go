@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -51,6 +53,7 @@ func (a *API) Router() http.Handler {
 		r.Get("/session", a.session)
 		r.Post("/session", a.session)
 		r.Get("/providers", a.listProviders)
+		r.Get("/providers/{name}/check", a.checkProvider)
 
 		r.Route("/generations", func(r chi.Router) {
 			r.Post("/", a.createGeneration)
@@ -74,6 +77,52 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.Registry.Catalog())
+}
+
+// checkProvider asks a provider whether its credentials actually work, rather
+// than letting the user discover it through a failed generation a minute later.
+func (a *API) checkProvider(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	p, err := a.Registry.Get(name)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"provider": name, "ok": false,
+			"error": err.Error(), "hint": provider.Hint(err),
+		})
+		return
+	}
+
+	v, ok := p.(provider.Validator)
+	if !ok {
+		// Nothing to check is not the same as a failed check.
+		writeJSON(w, http.StatusOK, map[string]any{
+			"provider": name, "ok": true, "checked": false,
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	if err := v.Validate(ctx); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"provider": name, "ok": false, "checked": true,
+			"error": err.Error(), "hint": provider.Hint(err),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"provider": name, "ok": true, "checked": true,
+	})
+}
+
+// withHint fills the derived error hint before a generation goes out over the
+// wire. Derived rather than stored so improving the mapping improves old rows.
+func withHint(g *store.Generation) *store.Generation {
+	if g != nil && g.Error != nil && *g.Error != "" {
+		g.ErrorHint = provider.HintForMessage(*g.Error)
+	}
+	return g
 }
 
 type createGenerationBody struct {
@@ -176,6 +225,9 @@ func (a *API) listGenerations(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not list generations")
 		return
 	}
+	for _, g := range gs {
+		withHint(g)
+	}
 	writeJSON(w, http.StatusOK, gs)
 }
 
@@ -184,7 +236,7 @@ func (a *API) getGeneration(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, g)
+	writeJSON(w, http.StatusOK, withHint(g))
 }
 
 // getAudio streams the finished audio. Addressing by generation ID rather than
