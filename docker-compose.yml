@@ -1,0 +1,89 @@
+x-restart: &restart unless-stopped
+
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    restart: *restart
+    environment:
+      POSTGRES_USER: lyra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lyra}
+      POSTGRES_DB: lyra
+    ports:
+      # Published so the API can run on the host during development. Override
+      # POSTGRES_PORT if 5432 is already taken on your machine.
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lyra -d lyra"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    # Pinned rather than :latest so a self-host that worked yesterday still
+    # works tomorrow. Bump deliberately.
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    restart: *restart
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-lyraminio}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-lyraminio}
+    ports:
+      # 9000 is the S3 API, published so the host can run the API outside
+      # Compose during development. 9001 is the console — handy for confirming
+      # objects actually landed.
+      # Override these if you already run MinIO locally: a native MinIO bound
+      # to 127.0.0.1:9000 silently shadows this container, because macOS
+      # resolves "localhost" to ::1 before the Docker wildcard bind.
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./apps/api
+    restart: *restart
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    environment:
+      LYRA_ROLE: all
+      LYRA_ADDR: ":8080"
+      DATABASE_URL: postgres://lyra:${POSTGRES_PASSWORD:-lyra}@postgres:5432/lyra?sslmode=disable
+      LYRA_CORS_ORIGINS: http://localhost:3000
+      S3_ENDPOINT: minio:9000
+      S3_BUCKET: lyra
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-lyraminio}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-lyraminio}
+      S3_USE_SSL: "false"
+      # Bring your own key. Without it the API still boots and the UI explains
+      # what is missing, rather than failing at startup.
+      REPLICATE_API_TOKEN: ${REPLICATE_API_TOKEN:-}
+      LYRA_WORKER_CONCURRENCY: ${LYRA_WORKER_CONCURRENCY:-4}
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Baked in at build time: this is the URL the browser uses, not the
+        # Compose-internal hostname.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+    restart: *restart
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
+  miniodata:

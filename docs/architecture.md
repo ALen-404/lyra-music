@@ -1,0 +1,135 @@
+# Architecture
+
+How Lyra fits together, and where to look when something is wrong. The reasoning
+behind each choice lives in the [decision records](adr/); this page is the map.
+
+## The shape
+
+```
+browser ─────────── SSE progress ───────────────┐
+   │                                            │
+   │ REST                                       │
+   ▼                                            │
+Go control plane · apps/api ────────────────────┘
+   ├── Postgres ─── relational store + job queue + pub/sub
+   ├── Object store ─ generated audio (MinIO/S3 today, filesystem next)
+   └── Provider registry
+         ├── replicate  — hosted, bring your own key
+         ├── mock       — offline synthesis, no key, for first run and tests
+         └── acestep    — local inference over its REST server (planned)
+```
+
+The browser talks to the Go API directly rather than proxying through Next.js.
+One hop fewer, and no framework sitting between the client and an SSE stream
+deciding when to flush.
+
+## Request lifecycle
+
+Following one generation from click to playback touches nearly every component:
+
+1. **`POST /api/generations`** validates the request and resolves the provider
+   and model *now*, so a typo fails immediately with a useful message instead of
+   surfacing as a dead job a minute later. It inserts a row with status `queued`
+   and returns `202` — [`httpapi/api.go`](../apps/api/internal/httpapi/api.go).
+
+2. **The insert fires a trigger** that publishes the row over `pg_notify` on the
+   `lyra_generation` channel — [`0001_init.sql`](../apps/api/internal/store/migrations/0001_init.sql).
+
+3. **A worker claims it** with `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP
+   LOCKED LIMIT 1)`, which hands the row to exactly one worker without blocking
+   the others — [`store/generations.go`](../apps/api/internal/store/generations.go).
+
+4. **The provider generates.** Progress callbacks become throttled `UPDATE`s,
+   each firing the trigger again — [`worker/worker.go`](../apps/api/internal/worker/worker.go).
+
+5. **A single process-wide listener** holds one Postgres connection on the notify
+   channel and fans out to in-memory subscribers, so N connected tabs cost one
+   connection — [`events/hub.go`](../apps/api/internal/events/hub.go).
+
+6. **The SSE handler** subscribes *before* reading the row, then sends a
+   snapshot. The other order has a gap: an update landing between the read and
+   the subscribe would be lost, and a generation that finished in that window
+   would hang the client forever — [`httpapi/sse.go`](../apps/api/internal/httpapi/sse.go).
+
+7. **Audio is uploaded** under `generations/{id}.{ext}` and the row flips to
+   `succeeded`.
+
+8. **The browser fetches** `GET /api/generations/{id}/audio`, which streams from
+   object storage through the API — see [ADR 0003](adr/0003-proxy-audio-not-presigned-urls.md)
+   for why it is not a presigned URL.
+
+## Failure handling
+
+- **Retryable vs not.** A missing provider or absent API key will not fix itself,
+  so those fail permanently. Everything else retries against an attempt budget.
+- **Orphaned jobs.** A worker that dies mid-run leaves a row `running` forever.
+  A reaper ticks once a minute and returns anything past its 15-minute lease to
+  the queue, or fails it once attempts are exhausted.
+- **Shutdown is not failure.** When the process is stopping, an interrupted
+  generation is left `running` rather than marked failed, so the reaper hands it
+  to whoever comes back up.
+- **Bucket creation retries.** MinIO reports healthy before its IAM subsystem
+  accepts calls, so a first-ever `docker compose up` would otherwise kill the API
+  on a start-up race.
+
+## Data model
+
+```
+Project ─┬─ bpm, key, duration
+         └─ Track[] ─┬─ name, volume, pan, muted, soloed
+                     └─ Clip[] ── startSec, offsetSec, durationSec, audioUrl, generationId
+
+Generation ── prompt, lyrics, provider, model, params, status, progress, error,
+              audioKey, durationSec, attempt, lockedAt
+```
+
+A **clip references audio rather than owning it**. One generation can sit on a
+timeline many times with different trims. That indirection is one column now and
+a migration plus an editor rewrite later.
+
+Note that `projects`, `tracks`, and `clips` exist in the schema but no current
+feature touches them — the timeline was demoted from the entry point by
+[ADR 0005](adr/0005-target-user.md). Carrying the schema is free; letting code
+accrete around it is not.
+
+## Frontend
+
+Next.js 15 App Router, TypeScript, Tailwind v4. The pieces worth knowing:
+
+- [`lib/api.ts`](../apps/web/src/lib/api.ts) — the typed client. Its types mirror
+  the Go structs by hand; there is no generated contract yet, so changing one
+  side means changing the other.
+- [`components/GenerationCard.tsx`](../apps/web/src/components/GenerationCard.tsx)
+  — opens an SSE stream only for generations that are not finished, and closes it
+  when they settle. A long history costs one connection per in-flight item, not
+  per row.
+- [`components/Waveform.tsx`](../apps/web/src/components/Waveform.tsx) —
+  wavesurfer.js, imported dynamically inside the effect because it touches the
+  DOM and `AudioContext` on construction. A static import breaks the server
+  render. It renders into a **shadow root**, so `document.querySelector('canvas')`
+  finds nothing — worth knowing before debugging a "missing" waveform.
+
+## Configuration
+
+Every knob is an environment variable, read once at boot in
+[`internal/config`](../apps/api/internal/config/config.go). Two deserve special
+mention:
+
+- **`LYRA_ROLE`** — `all`, `api`, or `worker`. One binary, so a single-box
+  self-host runs one container and a scaled deployment runs the same image twice
+  with different values.
+- **`NEXT_PUBLIC_API_URL`** — inlined by Next.js at **build** time, so it must be
+  the URL the *browser* uses, not the Compose-internal hostname, and it cannot be
+  changed by restarting the container. Moving this to a runtime lookup is on the
+  roadmap.
+
+## Where to look when it breaks
+
+| Symptom | Look at |
+| --- | --- |
+| Generation stuck in `queued` | Is a worker running? `LYRA_ROLE` must be `all` or `worker` |
+| Generation stuck in `running` | Worker died; the reaper recovers it within a minute plus the lease |
+| Progress bar never moves | The notify listener — check for "notify listener dropped" in logs |
+| Audio 404s after success | Object store credentials, or a bucket that was recreated under the API |
+| API cannot reach Postgres or storage | Port conflicts. Prefer `127.0.0.1` over `localhost`: macOS resolves `localhost` to `::1` first, so a native service can shadow the container |
+| Waveform appears blank | It is probably rendering — wavesurfer draws inside a shadow root |

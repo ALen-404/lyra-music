@@ -1,0 +1,154 @@
+# Roadmap
+
+What we are building next, why, and — more usefully — what we decided not to
+build and on what evidence.
+
+This is a record of decisions, not a promise of dates.
+
+## Where v0.2 came from
+
+Lyra sits at the only layer that knows the whole story of a generation: the
+complete resolved recipe, which take came from which, what the run actually
+cost, and what the provider reported back. That turns out to be exactly what the
+rest of the field discards. Suno exposes no seed. Udio suspended downloads of
+users' own tracks after its October 2025 UMG deal. Roughly forty ACE-Step
+frontends are single-user desktop apps that forget everything on restart.
+
+The sharpest version of this: ACE-Step's `/query_result` already returns, on
+every single call, the seed it used, the prompt its planner rewrote, and the
+tempo, key, and time signature it detected. **No frontend in the ecosystem
+stores any of it.** The model is telling the truth about what it did and nobody
+is writing it down.
+
+So v0.2 is not new surface. It is finishing the record we already almost write.
+
+## v0.2, in build order
+
+**1. Fix the provider contract.** ✅ **Done.**
+
+Lyra now mints a seed per take and persists it with the row before dispatch, so
+a take is reproducible even though Replicate never reports the seed it used, and
+a retry re-runs the same recipe instead of quietly becoming a different take.
+`Request.Extra` is populated from the `params` blob, which was previously stored
+and then ignored — the escape hatch the code documented now exists. `Result.Meta`
+carries back what a backend says it actually did, persisted verbatim into a new
+`meta` column. `Replicate.download()` takes the first output rather than the
+last and records the ones it did not use, instead of silently discarding them.
+
+Migration `0002_take_record.sql` adds `seed`, `parent_id`, `batch_id`, and
+`meta` together — the lineage columns ship with the seed column so item 2 does
+not need a second migration.
+
+`POST /api/generations` accepts `seed`, `parentId`, and `params`. The offline
+mock provider now derives its output from the seed, so the same seed renders
+byte-identical audio: the plumbing is verifiable without spending anything.
+
+*It went first because every other item reads or writes the record it creates,
+and because it was the only item that got more expensive by waiting — takes
+generated before it landed can never be reconstructed.*
+
+**2. The take record and two honest verbs.** Add `seed`, `parent_id`,
+`batch_id`, and `meta` to `generations`. Group takes by batch under the prompt
+that produced them. Give each take exactly two buttons: **Roll again** (same
+recipe, new seed) and **Start from this** (loads the full recipe back into the
+form so one field can be changed). A collapsed *Recipe* disclosure lists the
+stored fields with a copy button.
+
+Multiple takes are multiple queued rows sharing a `batch_id`, not one job
+returning several files — Replicate has no batch parameter, and our download
+path returns one file.
+
+Neither verb claims reproducibility. Replicate schedules across hardware, and on
+local ACE-Step `use_cot_caption` defaults to true, meaning a planner rewrites the
+caption on every run. The honest promise is "same starting point, one axis
+moved".
+
+**3. Close the exposure; un-rot storage and distribution.** Bind to `127.0.0.1`
+by default with an explicit opt-in for LAN. Refuse to boot on example
+credentials with a non-loopback bind. Add one optional shared password gating
+`/api/*`. Add a filesystem storage backend and make it the default
+([ADR 0006](adr/0006-filesystem-default-storage.md)). Publish pinned images so
+self-hosters pull instead of compiling, and read the browser's API base at
+runtime rather than baking it in at build time.
+
+See [SECURITY.md](../SECURITY.md) — parts of this are a live problem, not a
+future improvement.
+
+**4. Honest failures.** Validate the API key against `GET /v1/account` when it is
+saved. Map upstream status and error codes to one sentence and one action, with
+a real default for the cases the upstream taxonomy misses. **Never swallow the
+provider's own error text**; show the phase it died in next to a "copy for bug
+report" button. Before a job is marked succeeded, four cheap assertions: it
+decodes, its peak is finite, its peak is above a silence floor, its duration is
+within tolerance. On failure retry once with a new seed and *say so visibly* —
+on BYOK every retry spends the user's money.
+
+**5. Starter presets as data.** Six to eight JSON files in `presets/`, loaded
+from disk at runtime and open to pull requests, carrying only fields both
+providers honour. The default loads silently so the first screen is pre-filled
+and immediately generatable — nobody should have to learn the word "preset" to
+hear a note.
+
+**6. Tell the truth before they click.** An estimate above the button ("4 takes ·
+~40s each · ~$0.07"), real per-job cost afterwards, and a month-to-date total
+against the user's own key with failed takes shown as sunk cost. Plus a
+lyrics-length check before generating rather than a truncated song after.
+
+## Later
+
+- **Act on a take** — verbs that compile to ACE-Step's repaint/cover/complete
+  task types. Blocked: needs a provider that accepts audio *input*, and we have
+  no local provider yet. Needs capability flags on `Model` first, so the UI hides
+  unsupported verbs instead of rendering dead buttons.
+- **Detected chips** — read-only BPM/key/time-signature from the result, clickable
+  to pin into the next run. Nearly free once the local provider exists, since the
+  data already arrives. This is the right home for musical vocabulary: as
+  *output* attached to audio the user likes, not as a form field.
+- **A library that survives volume** — favourites, bulk delete, auto-titles,
+  storage meter. Forced by generating several takes per click; deferred because
+  nobody has volume yet.
+- **Unconditional export** — bulk ZIP with a JSON sidecar carrying the full
+  recipe. No tier, no cap, no watermark.
+- **`/api/v0` and a small CLI** — document what exists, add an OpenAPI spec and
+  static bearer tokens. Explicitly *not* webhooks or published SDKs.
+
+## Cut, and why
+
+Recording these matters more than recording the roadmap. Several were our own
+earlier decisions.
+
+| Cut | Reason |
+| --- | --- |
+| Automatic cover art | Six research domains, thousands of issues and discussions: not one user asked for it, and no competitor's cover art was cited as a reason to choose or leave a product. Every other decided feature had independent corroboration; this had none. |
+| MinIO as required storage | Archived repository, AGPL-3.0 inside an Apache-2.0 product, and our pin was a year older than its final release. |
+| User accounts and per-user quotas | A loopback bind closes most of the exposure in one line. The spend cap that justified accounts cannot be built at all — Replicate exposes no quota or spend endpoint. |
+| A versioned public API, webhooks, SDKs | The demand evidence is for *Suno* specifically, which we cannot supply. Both our providers already ship documented self-serve APIs. A versioned contract at zero users is a permanent compatibility tax. |
+| GPU/VRAM probing from Go | Lyra never sees the GPU — the model is behind a REST boundary. ACE-Step already computes hardware tiers in-process with information a Go worker cannot have. |
+| Stem separation | No provider we can call produces stems. ACE-Step's REST server has no separation endpoint and `Result` carries one stream. Should not appear in roadmap copy until that changes. |
+| Draft-to-final "upgrade" flow | Dropped by product decision. |
+| The multi-track timeline as the entry point | [ADR 0005](adr/0005-target-user.md). Demoted to an optional advanced mode. |
+| "~70% of first generations need 3+ regenerations" | **Unsourced.** Four independent searches failed to find a primary source; the only traceable origin is vendor marketing citing unspecified "analysis of Reddit communities". The qualitative claim — that new users regenerate repeatedly and struggle to translate an idea into descriptors — is well supported. The number is not, and must stay out of the README and any pitch. |
+
+**Inherited without evidence:** LLM lyrics generation was on the decided list but
+appeared in zero research domains — the same evidence profile as the cover art we
+cut. It may well be right; it should be re-justified rather than inherited, and
+sequenced behind the editor it feeds.
+
+## Open questions
+
+- **What is the real input schema of `lucataco/ace-step`?** Is the style field
+  `prompt` or `tags`? If it is `tags`, our default cloud vocal model has been
+  silently ignoring style input since day one. Is the seed field `seed` or
+  `manual_seeds` (a list)? Requires an API token:
+  `curl -H "Authorization: Bearer $REPLICATE_API_TOKEN" https://api.replicate.com/v1/models/lucataco/ace-step`
+- **Does a fixed seed reproduce on Replicate's scheduled hardware?** Does not
+  change what we build, but determines how confidently the Recipe panel can be
+  worded.
+- **How many takes per click?** ACE-Step's own default batch size is 2. Four
+  takes is four times the bill, and item 6 will make that visible.
+- **Should the local provider come before the cloud path is polished?** Three
+  later items are gated on it, yet the target user is defined by having no GPU.
+- **What can a visitor with no GPU and no key hear?** Today: nothing. Every
+  self-hosted project we compared against ships a working demo in its README.
+  This is a product decision and should not be allowed to look solved by being
+  mentioned in a ticket.

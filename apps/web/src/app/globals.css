@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-950: oklch(0.16 0.015 285);
+  --color-ink-900: oklch(0.2 0.018 285);
+  --color-ink-800: oklch(0.26 0.02 285);
+  --color-ink-700: oklch(0.34 0.02 285);
+  --color-ink-400: oklch(0.66 0.015 285);
+  --color-ink-200: oklch(0.86 0.01 285);
+
+  --color-lyra-500: oklch(0.68 0.19 305);
+  --color-lyra-400: oklch(0.75 0.16 305);
+  --color-lyra-300: oklch(0.83 0.12 305);
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background:
+    radial-gradient(60rem 40rem at 20% -10%, oklch(0.28 0.09 305 / 0.45), transparent 70%),
+    radial-gradient(50rem 35rem at 90% 0%, oklch(0.3 0.08 250 / 0.35), transparent 65%),
+    var(--color-ink-950);
+  color: var(--color-ink-200);
+  min-height: 100dvh;
+}
+
+/* Respect users who have asked for less motion; the progress bar is the only
+   thing here that animates continuously. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

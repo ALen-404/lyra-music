@@ -1,0 +1,206 @@
+# Writing a provider
+
+A provider is a source of generated audio. Adding one is the main way to extend
+Lyra, and it is deliberately the only thing you need to touch: implement four
+methods, register the type, and the model appears in the UI, the queue, the
+progress stream, and the API without further changes.
+
+This is the extension point the project is organised around — see
+[ADR 0004](adr/0004-provider-is-the-core-abstraction.md) for why.
+
+## The interface
+
+From [`internal/provider/provider.go`](../apps/api/internal/provider/provider.go):
+
+```go
+type Provider interface {
+	// Name is the stable identifier persisted on every generation row.
+	// Changing it orphans existing rows, so choose once.
+	Name() string
+
+	// Configured reports whether the credentials or endpoint this provider
+	// needs are present. Unconfigured providers stay registered but are
+	// hidden from the catalogue.
+	Configured() bool
+
+	// Models lists what this provider can generate.
+	Models() []Model
+
+	// Generate blocks until the audio is ready or ctx is cancelled.
+	// onProgress may be called any number of times, including zero.
+	Generate(ctx context.Context, req Request, onProgress func(Progress)) (*Result, error)
+}
+```
+
+The types you exchange:
+
+```go
+type Request struct {
+	Prompt      string
+	Lyrics      string
+	DurationSec float64
+	Model       string          // the Model.ID the user picked
+	Seed        *int64
+	Extra       map[string]any  // caller-supplied escape hatch
+}
+
+type Result struct {
+	Audio       io.ReadCloser   // the caller closes it
+	ContentType string
+	Ext         string          // no leading dot: "wav", "mp3"
+	DurationSec float64
+}
+
+type Model struct {
+	ID             string   // stable; persisted on the generation row
+	Label          string   // shown in the dropdown
+	Description    string   // one line, shown under the dropdown
+	MaxSec         float64
+	SupportsLyrics bool     // controls whether the lyrics field appears
+}
+```
+
+`Request` is a lowest common denominator on purpose. Anything only your backend
+understands should arrive through `Extra` rather than becoming a field, because
+a new field is a change every provider has to think about.
+
+## A worked example
+
+The shape below is the one both existing providers follow: submit, poll,
+download. It is written against a local ACE-Step server, which is the next
+provider we intend to add.
+
+```go
+type ACEStep struct {
+	BaseURL string // e.g. http://127.0.0.1:8001
+	Token   string // optional; ACESTEP_API_KEY
+	Client  *http.Client
+}
+
+func (a *ACEStep) Name() string     { return "acestep" }
+func (a *ACEStep) Configured() bool { return a.BaseURL != "" }
+
+func (a *ACEStep) Models() []Model {
+	// Prefer asking the server over hardcoding: ACE-Step exposes GET /v1/models,
+	// so the catalogue can reflect what is actually loaded on this machine.
+	return []Model{{
+		ID: "acestep-v15-turbo", Label: "ACE-Step 1.5 turbo (local)",
+		Description: "Runs on your own machine. No API cost.",
+		MaxSec:      240, SupportsLyrics: true,
+	}}
+}
+
+func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Progress)) (*Result, error) {
+	if !a.Configured() {
+		return nil, ErrNotConfigured
+	}
+
+	onProgress(Progress{Percent: 5, Message: "submitting"})
+	taskID, err := a.submit(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err() // cancel the upstream job too, if you can
+		case <-ticker.C:
+		}
+
+		state, err := a.poll(ctx, taskID)
+		if err != nil {
+			return nil, err
+		}
+		switch state.Status {
+		case statusSucceeded:
+			onProgress(Progress{Percent: 92, Message: "downloading"})
+			return a.download(ctx, state.File, req.DurationSec)
+		case statusFailed:
+			return nil, fmt.Errorf("acestep task %s failed: %s", taskID, state.Error)
+		}
+		onProgress(Progress{Percent: state.Percent, Message: state.Status})
+	}
+}
+```
+
+Register it in [`cmd/lyra-api/main.go`](../apps/api/cmd/lyra-api/main.go):
+
+```go
+registry := provider.NewRegistry(
+	provider.NewReplicate(cfg.ReplicateToken, cfg.ReplicateModels),
+	provider.NewACEStep(cfg.ACEStepURL, cfg.ACEStepToken),
+	provider.NewMock(),
+)
+```
+
+**Order matters.** The frontend defaults to the first entry in the catalogue, so
+put real providers before the offline mock.
+
+## Rules that are easy to get wrong
+
+**Return an error rather than silence.** A provider that returns an empty or
+silent file looks to the user like a Lyra bug. If the upstream response is not
+what you expected, say so with its own text in the message — never replace it
+with a generic string.
+
+**Never swallow the upstream error.** The user can read it. Wrap it with
+context, do not discard it.
+
+**Honour `ctx`.** Cancellation means the user closed the tab or the process is
+shutting down. Stop polling, and cancel the upstream job if the API allows it —
+on a metered provider, an abandoned job is money.
+
+**Progress is best-effort.** Most hosted APIs report nothing useful. Move the
+bar on state transitions and creep it while polling so a long run does not look
+frozen. The worker throttles writes, so calling `onProgress` often is fine.
+
+**Clamp to `MaxSec` yourself.** The API clamps to a global ceiling, but only the
+provider knows its own model's limit.
+
+**Do not put a timeout on the download.** Generated audio can be tens of
+megabytes. Use a timeout for control-plane calls and none for the byte stream.
+
+**Prefer asking the server for its catalogue.** Hardcoded model lists go stale.
+If the backend can enumerate its models, use that and keep the static list as a
+fallback.
+
+## Testing without spending money
+
+`internal/provider/mock.go` synthesises a chord locally: no key, no network, no
+cost. It exists so the queue, progress stream, and storage path can be exercised
+end to end, in tests and in a first run.
+
+Use it as the reference for the contract — it is the shortest complete
+implementation in the tree.
+
+## Reporting what you actually did
+
+`Result.Meta` is a free-form map persisted verbatim on the generation row. Put
+in it anything the backend reveals about the run that the request did not
+already say:
+
+```go
+res.Meta = map[string]any{
+	"provider":     "acestep",
+	"seedUsed":     state.SeedValue,      // if the backend reports its own
+	"resolvedPrompt": state.Prompt,       // if a planner rewrote it
+	"detectedBPM":  state.Metas.BPM,      // if it analysed the output
+	"modelVersion": state.DiTModel,
+}
+```
+
+This is not decoration. Lyra sits at the only layer that sees the complete
+picture of a run, and this map is where that picture is kept — it is the point
+of the product. ACE-Step's `/query_result`, for instance, returns the seed it
+used, the prompt its planner rewrote, and detected tempo, key, and time
+signature on **every** call, and no other frontend in that ecosystem stores any
+of it.
+
+`Request.Seed` is always populated: Lyra mints one at insert time and persists
+it before dispatch, so it is known even when the backend will not tell you which
+seed it used. Send it if your API accepts one. If the API's seed field is a list
+or has a different name, map it in `buildInput` rather than ignoring it.

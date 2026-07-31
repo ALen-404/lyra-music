@@ -1,0 +1,260 @@
+// Package httpapi exposes Lyra's REST surface. It is deliberately small: the
+// browser talks to it directly (no Next.js proxy hop), which keeps SSE simple.
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
+
+	"github.com/ALen-404/lyra-music/apps/api/internal/events"
+	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
+	"github.com/ALen-404/lyra-music/apps/api/internal/storage"
+	"github.com/ALen-404/lyra-music/apps/api/internal/store"
+)
+
+// maxDurationSec caps what any request may ask for, independent of model
+// limits. A self-host operator can raise it; the point is that an unbounded
+// duration is somebody else's API bill.
+const maxDurationSec = 300
+
+type API struct {
+	Store    *store.Store
+	Storage  *storage.Storage
+	Registry *provider.Registry
+	Hub      *events.Hub
+	Log      *slog.Logger
+	Origins  []string
+}
+
+func (a *API) Router() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.Recoverer, a.cors)
+
+	r.Route("/api", func(r chi.Router) {
+		r.Get("/health", a.health)
+		r.Get("/providers", a.listProviders)
+
+		r.Route("/generations", func(r chi.Router) {
+			r.Post("/", a.createGeneration)
+			r.Get("/", a.listGenerations)
+			r.Get("/{id}", a.getGeneration)
+			r.Get("/{id}/events", a.streamGeneration)
+			r.Get("/{id}/audio", a.getAudio)
+		})
+	})
+
+	return r
+}
+
+func (a *API) health(w http.ResponseWriter, r *http.Request) {
+	if err := a.Store.Pool.Ping(r.Context()); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "database unreachable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.Registry.Catalog())
+}
+
+type createGenerationBody struct {
+	Prompt      string     `json:"prompt"`
+	Lyrics      string     `json:"lyrics"`
+	Provider    string     `json:"provider"`
+	Model       string     `json:"model"`
+	DurationSec float64    `json:"durationSec"`
+	ProjectID   *uuid.UUID `json:"projectId"`
+
+	// Seed re-runs a stored recipe. Omit it and Lyra mints one — every take
+	// gets a seed either way, because a take without one cannot be re-rolled.
+	Seed *int64 `json:"seed"`
+	// ParentID records which take this was rolled from.
+	ParentID *uuid.UUID `json:"parentId"`
+	// Params are provider-specific knobs, passed through to the provider's
+	// input mapper untouched. Keys Lyra owns (durationSec, seed) are ignored
+	// here; use the dedicated fields.
+	Params map[string]any `json:"params"`
+}
+
+func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
+	var body createGenerationBody
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+
+	if body.Prompt == "" {
+		writeErr(w, http.StatusBadRequest, "prompt is required")
+		return
+	}
+	if body.DurationSec <= 0 {
+		body.DurationSec = 15
+	}
+	if body.DurationSec > maxDurationSec {
+		body.DurationSec = maxDurationSec
+	}
+
+	// Resolve provider and model up front, so a typo fails at request time with
+	// a useful message instead of surfacing as a failed job a minute later.
+	p, err := a.Registry.Get(body.Provider)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, provider.ErrNotConfigured) {
+			status = http.StatusPreconditionFailed
+		}
+		writeErr(w, status, err.Error())
+		return
+	}
+	if !hasModel(p.Models(), body.Model) {
+		writeErr(w, http.StatusBadRequest,
+			"provider "+body.Provider+" has no model "+body.Model)
+		return
+	}
+
+	if body.Seed != nil && *body.Seed < 0 {
+		writeErr(w, http.StatusBadRequest, "seed must not be negative")
+		return
+	}
+
+	g, err := a.Store.CreateGeneration(r.Context(), store.NewGeneration{
+		ProjectID:   body.ProjectID,
+		Prompt:      body.Prompt,
+		Lyrics:      body.Lyrics,
+		Provider:    body.Provider,
+		Model:       body.Model,
+		DurationSec: body.DurationSec,
+		Params:      body.Params,
+		Seed:        body.Seed,
+		ParentID:    body.ParentID,
+	})
+	if err != nil {
+		a.Log.Error("create generation", "err", err)
+		writeErr(w, http.StatusInternalServerError, "could not queue generation")
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, g)
+}
+
+func (a *API) listGenerations(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	gs, err := a.Store.ListGenerations(r.Context(), limit)
+	if err != nil {
+		a.Log.Error("list generations", "err", err)
+		writeErr(w, http.StatusInternalServerError, "could not list generations")
+		return
+	}
+	writeJSON(w, http.StatusOK, gs)
+}
+
+func (a *API) getGeneration(w http.ResponseWriter, r *http.Request) {
+	g, ok := a.load(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
+}
+
+// getAudio streams the finished audio. Addressing by generation ID rather than
+// object key means a client can never reach an arbitrary path in the bucket.
+func (a *API) getAudio(w http.ResponseWriter, r *http.Request) {
+	g, ok := a.load(w, r)
+	if !ok {
+		return
+	}
+	if g.AudioKey == nil {
+		writeErr(w, http.StatusNotFound, "generation has no audio yet")
+		return
+	}
+
+	obj, err := a.Storage.Open(r.Context(), *g.AudioKey)
+	if err != nil {
+		a.Log.Error("open audio", "id", g.ID, "key", *g.AudioKey, "err", err)
+		writeErr(w, http.StatusNotFound, "audio object is missing")
+		return
+	}
+	defer obj.Body.Close()
+
+	ct := obj.ContentType
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Length", strconv.FormatInt(obj.Size, 10))
+	// Immutable: the object key contains the generation ID and is never reused.
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Accept-Ranges", "none")
+
+	if _, err := io.Copy(w, obj.Body); err != nil {
+		a.Log.Warn("audio stream interrupted", "id", g.ID, "err", err)
+	}
+}
+
+// load resolves the {id} path param to a generation, writing the error response
+// itself and reporting whether the caller should continue.
+func (a *API) load(w http.ResponseWriter, r *http.Request) (*store.Generation, bool) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid generation id")
+		return nil, false
+	}
+	g, err := a.Store.GetGeneration(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "generation not found")
+		return nil, false
+	}
+	if err != nil {
+		a.Log.Error("get generation", "id", id, "err", err)
+		writeErr(w, http.StatusInternalServerError, "could not load generation")
+		return nil, false
+	}
+	return g, true
+}
+
+func (a *API) cors(next http.Handler) http.Handler {
+	allowed := make(map[string]bool, len(a.Origins))
+	for _, o := range a.Origins {
+		allowed[o] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origin := r.Header.Get("Origin"); origin != "" && (allowed[origin] || allowed["*"]) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func hasModel(models []provider.Model, id string) bool {
+	for _, m := range models {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
