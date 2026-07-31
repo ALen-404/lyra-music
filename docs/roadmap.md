@@ -144,16 +144,33 @@ Lyrics are reconciled against the requested length before generating, using a
 deliberately crude three-and-a-half-seconds-per-line heuristic: the point is
 catching "your lyrics are twice your duration", not predicting a performance.
 
+## Done since
+
+**The local ACE-Step provider.** ✅ Not a Python sidecar in this repository:
+ACE-Step ships a headless REST server, so a local model is a provider that
+speaks HTTP — the same shape as a hosted one, and nothing else in Lyra changed
+to accommodate it. That is what the provider abstraction was for.
+
+The catalogue is read from the server's own `/v1/models` rather than hardcoded,
+falling back to a static entry when the GPU box is unreachable, because booting
+must not depend on it. `/health` backs the credential check.
+
+The payoff is the metadata. `/query_result` reports the seed it used, the prompt
+its planner rewrote, and the tempo, key and time signature it detected — on
+every call. Lyra now stores all of it, and the UI shows tempo, key and time
+signature as **glossed chips attached to a take the user already chose to listen
+to**, with one button to ask for the same values next time. That is the right
+home for musical vocabulary: as output that teaches, not as a form field that
+demands.
+
+**Detected chips.** ✅ Shipped with the above.
+
 ## Later
 
 - **Act on a take** — verbs that compile to ACE-Step's repaint/cover/complete
-  task types. Blocked: needs a provider that accepts audio *input*, and we have
-  no local provider yet. Needs capability flags on `Model` first, so the UI hides
-  unsupported verbs instead of rendering dead buttons.
-- **Detected chips** — read-only BPM/key/time-signature from the result, clickable
-  to pin into the next run. Nearly free once the local provider exists, since the
-  data already arrives. This is the right home for musical vocabulary: as
-  *output* attached to audio the user likes, not as a form field.
+  task types. Still blocked on capability flags: `Model` needs to say which
+  verbs a backend supports, so the UI hides unsupported ones rather than
+  rendering dead buttons. The local provider it depended on now exists.
 - **A library that survives volume** — favourites, bulk delete, auto-titles,
   storage meter. Forced by generating several takes per click; deferred because
   nobody has volume yet.
