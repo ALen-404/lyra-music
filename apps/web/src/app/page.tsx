@@ -4,11 +4,15 @@ import { useEffect, useMemo, useState } from "react";
 import {
   createGeneration,
   getCatalog,
+  groupIntoBatches,
   listGenerations,
   type CatalogEntry,
   type Generation,
+  type Recipe,
 } from "@/lib/api";
-import { GenerationCard } from "@/components/GenerationCard";
+import { BatchGroup } from "@/components/BatchGroup";
+
+const TAKE_COUNTS = [1, 2, 4];
 
 export default function Home() {
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
@@ -19,6 +23,7 @@ export default function Home() {
   const [lyrics, setLyrics] = useState("");
   const [selected, setSelected] = useState("");
   const [duration, setDuration] = useState(15);
+  const [count, setCount] = useState(2);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -27,7 +32,7 @@ export default function Home() {
       try {
         const [entries, past] = await Promise.all([
           getCatalog(),
-          listGenerations(),
+          listGenerations(60),
         ]);
         setCatalog(entries);
         setHistory(past);
@@ -43,8 +48,8 @@ export default function Home() {
     })();
   }, []);
 
-  // "provider:model" is flattened into one <select> so the two can never drift
-  // out of sync in local state.
+  // "provider:model" is flattened into one <select> so the two cannot drift
+  // apart in local state.
   const model = useMemo(() => {
     if (!catalog) return null;
     const [providerName, modelId] = selected.split(":");
@@ -53,27 +58,18 @@ export default function Home() {
     return found ? { provider: providerName, ...found } : null;
   }, [catalog, selected]);
 
-  // Keep the requested length inside whatever the chosen model actually allows.
   useEffect(() => {
     if (model?.maxSec && duration > model.maxSec) setDuration(model.maxSec);
   }, [model, duration]);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!model || !prompt.trim()) return;
+  const batches = useMemo(() => groupIntoBatches(history), [history]);
 
+  async function queue(input: Parameters<typeof createGeneration>[0]) {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const created = await createGeneration({
-        prompt: prompt.trim(),
-        lyrics: model.supportsLyrics ? lyrics : "",
-        provider: model.provider,
-        model: model.id,
-        durationSec: duration,
-      });
-      setHistory((prev) => [created, ...prev]);
-      setPrompt("");
+      const takes = await createGeneration(input);
+      setHistory((prev) => [...takes, ...prev]);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "generation failed");
     } finally {
@@ -81,14 +77,52 @@ export default function Home() {
     }
   }
 
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!model || !prompt.trim()) return;
+    await queue({
+      prompt: prompt.trim(),
+      lyrics: model.supportsLyrics ? lyrics : "",
+      provider: model.provider,
+      model: model.id,
+      durationSec: duration,
+      count,
+    });
+  }
+
+  /** Same recipe, new seed. The only axis that moves is the one we say moves. */
+  function rollAgain(from: Generation) {
+    const requested =
+      typeof from.params?.durationSec === "number"
+        ? from.params.durationSec
+        : (from.durationSec ?? 15);
+
+    void queue({
+      prompt: from.prompt,
+      lyrics: from.lyrics,
+      provider: from.provider,
+      model: from.model,
+      durationSec: requested,
+      parentId: from.id,
+      count: 1,
+    });
+  }
+
+  /** Load a take's recipe back into the form so one field can be changed. */
+  function startFrom(recipe: Recipe) {
+    setPrompt(recipe.prompt);
+    setLyrics(recipe.lyrics);
+    setSelected(`${recipe.provider}:${recipe.model}`);
+    setDuration(recipe.durationSec);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   const noProviders = catalog !== null && catalog.length === 0;
 
   return (
     <main className="mx-auto w-full max-w-3xl px-5 py-12 sm:py-16">
       <header className="mb-10">
-        <h1 className="text-3xl font-semibold tracking-tight text-white">
-          Lyra
-        </h1>
+        <h1 className="text-3xl font-semibold tracking-tight text-white">Lyra</h1>
         <p className="mt-1.5 text-sm text-ink-400">
           Self-hosted AI music generation. Your keys, your storage, your takes.
         </p>
@@ -157,7 +191,10 @@ export default function Home() {
             </select>
           </Field>
 
-          <Field label={`Length — ${duration}s`} hint={`Up to ${model?.maxSec ?? 30}s for this model.`}>
+          <Field
+            label={`Length — ${duration}s`}
+            hint={`Up to ${model?.maxSec ?? 30}s for this model.`}
+          >
             <input
               type="range"
               min={5}
@@ -170,6 +207,29 @@ export default function Home() {
           </Field>
         </div>
 
+        <Field
+          label="Takes"
+          hint="Several versions of the same recipe, differing only by seed. Pick the one you like."
+        >
+          <div className="flex gap-2">
+            {TAKE_COUNTS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setCount(n)}
+                aria-pressed={count === n}
+                className={`rounded-lg border px-3 py-1.5 font-mono text-xs transition ${
+                  count === n
+                    ? "border-lyra-500 bg-lyra-500/15 text-lyra-300"
+                    : "border-ink-700 bg-ink-950/70 text-ink-400 hover:border-ink-400"
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+        </Field>
+
         {submitError && <Banner tone="error">{submitError}</Banner>}
 
         <button
@@ -177,7 +237,9 @@ export default function Home() {
           disabled={submitting || !model || !prompt.trim()}
           className="w-full rounded-lg bg-lyra-500 px-4 py-2.5 text-sm font-medium text-ink-950 transition hover:bg-lyra-400 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {submitting ? "Queueing…" : "Generate"}
+          {submitting
+            ? "Queueing…"
+            : `Generate ${count > 1 ? `${count} takes` : ""}`}
         </button>
       </form>
 
@@ -185,14 +247,19 @@ export default function Home() {
         <h2 className="mb-4 text-sm font-medium tracking-wide text-ink-400 uppercase">
           History
         </h2>
-        {history.length === 0 ? (
+        {batches.length === 0 ? (
           <p className="rounded-xl border border-dashed border-ink-800 px-4 py-8 text-center text-sm text-ink-700">
             Nothing generated yet.
           </p>
         ) : (
           <div className="space-y-3">
-            {history.map((g) => (
-              <GenerationCard key={g.id} initial={g} />
+            {batches.map((batch) => (
+              <BatchGroup
+                key={batch.key}
+                batch={batch}
+                onRollAgain={rollAgain}
+                onStartFrom={startFrom}
+              />
             ))}
           </div>
         )}

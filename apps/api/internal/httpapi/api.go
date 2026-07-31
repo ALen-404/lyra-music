@@ -5,6 +5,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -24,6 +25,11 @@ import (
 // limits. A self-host operator can raise it; the point is that an unbounded
 // duration is somebody else's API bill.
 const maxDurationSec = 300
+
+// maxTakes caps one batch. ACE-Step's own batch ceiling is 8, and on a metered
+// provider each take is a separate bill, so an unbounded count is somebody
+// else's money.
+const maxTakes = 8
 
 type API struct {
 	Store    *store.Store
@@ -83,6 +89,9 @@ type createGenerationBody struct {
 	// input mapper untouched. Keys Lyra owns (durationSec, seed) are ignored
 	// here; use the dedicated fields.
 	Params map[string]any `json:"params"`
+	// Count queues several takes of the same recipe, sharing a batch and
+	// differing only by seed. Defaults to 1.
+	Count int `json:"count"`
 }
 
 func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
@@ -124,8 +133,16 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "seed must not be negative")
 		return
 	}
+	if body.Count <= 0 {
+		body.Count = 1
+	}
+	if body.Count > maxTakes {
+		writeErr(w, http.StatusBadRequest,
+			fmt.Sprintf("count must be %d or fewer", maxTakes))
+		return
+	}
 
-	g, err := a.Store.CreateGeneration(r.Context(), store.NewGeneration{
+	takes, err := a.Store.CreateBatch(r.Context(), store.NewGeneration{
 		ProjectID:   body.ProjectID,
 		Prompt:      body.Prompt,
 		Lyrics:      body.Lyrics,
@@ -135,14 +152,16 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		Params:      body.Params,
 		Seed:        body.Seed,
 		ParentID:    body.ParentID,
-	})
+	}, body.Count)
 	if err != nil {
 		a.Log.Error("create generation", "err", err)
 		writeErr(w, http.StatusInternalServerError, "could not queue generation")
 		return
 	}
 
-	writeJSON(w, http.StatusAccepted, g)
+	// Always an array, even for one take: a caller that handles a batch handles
+	// a single take for free, and the reverse is where clients grow special cases.
+	writeJSON(w, http.StatusAccepted, takes)
 }
 
 func (a *API) listGenerations(w http.ResponseWriter, r *http.Request) {
