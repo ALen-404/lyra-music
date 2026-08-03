@@ -6,6 +6,7 @@ import { ArrowLeft, Check, Copy, RotateCw } from "lucide-react";
 import { detectedOf, isTerminal, type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
+import { useToast } from "@/components/shell/Toasts";
 import { Sig, SigPlay } from "@/components/Sig";
 import { Bars } from "@/components/Bars";
 
@@ -21,6 +22,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const { id } = use(params);
   const { runById, modelOf, queue, loading } = useStore();
   const { setQueue } = usePlayer();
+  const toast = useToast();
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -53,8 +55,9 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   async function again(sameSeeds: boolean) {
     setBusy(true);
     try {
+      let landed;
       for (const t of sameSeeds ? takes : takes.slice(0, 1)) {
-        await queue({
+        const created = await queue({
           prompt: t.prompt,
           lyrics: t.lyrics,
           provider: t.provider,
@@ -65,7 +68,17 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           count: sameSeeds ? 1 : takes.length,
           params: t.params,
         });
+        landed = landed ?? created[0];
       }
+      const to = landed?.batchId ?? landed?.id;
+      toast.ok(
+        sameSeeds
+          ? "Re-running the same seeds — the audio should come back identical."
+          : "Re-running with new seeds.",
+        to ? { href: `/runs/${to}`, label: "Open" } : undefined,
+      );
+    } catch (err) {
+      toast.bad(err instanceof Error ? err.message : "could not queue that run");
     } finally {
       setBusy(false);
     }
@@ -77,7 +90,8 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
       .then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 1600);
-      });
+      })
+      .catch(() => toast.bad("The browser would not give this page the clipboard."));
   }
 
   return (
@@ -187,6 +201,7 @@ function recipeJson(t: Generation) {
 function Slot({ take, index }: { take: Generation; index: number }) {
   const { play, current, playing } = usePlayer();
   const { queue } = useStore();
+  const toast = useToast();
   const detected = detectedOf(take);
   const active = current?.id === take.id;
 
@@ -210,6 +225,10 @@ function Slot({ take, index }: { take: Generation; index: number }) {
                 durationSec: typeof take.params?.durationSec === "number" ? take.params.durationSec : (take.durationSec ?? 15),
                 parentId: take.id, count: 1, params: take.params,
               })
+                .then(([t]) =>
+                  toast.ok(`Retrying seed ${take.seed}.`, t ? { href: `/takes/${t.id}`, label: "Open" } : undefined),
+                )
+                .catch((err) => toast.bad(err instanceof Error ? err.message : "could not queue that"))
             }
           >
             Try this seed again

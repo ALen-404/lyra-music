@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { checkProvider, formatBytes, getSession, type ProviderCheck, type SessionState } from "@/lib/api";
 import { useStore } from "@/lib/store";
+import { useToast } from "@/components/shell/Toasts";
 
 type Motion = "system" | "reduced";
 
@@ -19,6 +20,7 @@ export default function SettingsPage() {
   const [checks, setChecks] = useState<Record<string, ProviderCheck | "checking">>({});
   const [session, setSession] = useState<SessionState | null>(null);
   const [motion, setMotion] = useState<Motion>("system");
+  const toast = useToast();
 
   useEffect(() => {
     void getSession().then(setSession).catch(() => {});
@@ -128,8 +130,11 @@ export default function SettingsPage() {
           type="button" className="btn btn-sm" disabled={!library?.prunable}
           onClick={() => {
             if (!library) return;
-            if (window.confirm(`Delete ${library.prunable} unkept takes and their audio? This cannot be undone.`)) {
-              void prune();
+            const going = library.prunable;
+            if (window.confirm(`Delete ${going} unkept takes and their audio? This cannot be undone.`)) {
+              void prune()
+                .then(() => toast.ok(`Deleted ${going} unkept take${going === 1 ? "" : "s"}.`))
+                .catch((err) => toast.bad(err instanceof Error ? err.message : "delete failed"));
             }
           }}
         >

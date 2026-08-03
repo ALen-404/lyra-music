@@ -5,6 +5,7 @@ import { Download, Grid2x2, List, Music, Search, Trash2 } from "lucide-react";
 import { exportTakes, formatBytes, type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
+import { useToast } from "@/components/shell/Toasts";
 import { Empty, RowSkeleton } from "@/components/Empty";
 import { TakeRow, TakeTile } from "@/components/TakeRow";
 
@@ -28,6 +29,7 @@ const FILTERS: { key: FilterKey; label: string; hint: string }[] = [
 export default function LibraryPage() {
   const { takes, library, loading, prune } = useStore();
   const { setQueue } = usePlayer();
+  const toast = useToast();
 
   const [query, setQuery] = useState("");
   const [on, setOn] = useState<Set<FilterKey>>(new Set());
@@ -74,8 +76,16 @@ export default function LibraryPage() {
         `The ${library.favourites} you kept stay. This cannot be undone.`,
     );
     if (!ok) return;
+    const going = library.prunable;
     setBusy(true);
-    try { await prune(); } finally { setBusy(false); }
+    try {
+      await prune();
+      toast.ok(`Deleted ${going} unkept take${going === 1 ? "" : "s"}.`);
+    } catch (err) {
+      toast.bad(err instanceof Error ? err.message : "delete failed");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -92,7 +102,11 @@ export default function LibraryPage() {
         <div className="flex flex-wrap gap-1.5">
           <button
             type="button" className="btn btn-sm" disabled={shown.length === 0}
-            onClick={() => void exportTakes(shown.map((t) => t.id))}
+            onClick={() =>
+              void exportTakes(shown.map((t) => t.id))
+                .then(() => toast.ok(`Exported ${shown.length} takes, each with its recipe.`))
+                .catch((err) => toast.bad(err instanceof Error ? err.message : "export failed"))
+            }
             title="Audio plus a sidecar carrying the full recipe. No tier, no cap."
           >
             <Download size={13} /> Export {shown.length === takes.length ? "all" : "these"}

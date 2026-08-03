@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Download, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { audioUrl } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
@@ -21,6 +22,14 @@ function clock(seconds: number): string {
  */
 export function Transport() {
   const { current, playing, time, duration, toggle, seek, stop, skip } = usePlayer();
+
+  // Everything that clears the transport — the scroll padding that keeps a
+  // focused control above it, the toasts that stack on top of it — measures
+  // from this. When there is no transport, that distance is zero.
+  useEffect(() => {
+    document.documentElement.style.setProperty("--transport-h", current ? "64px" : "0px");
+  }, [current]);
+
   if (!current) return null;
 
   const total = duration || current.durationSec || 0;
