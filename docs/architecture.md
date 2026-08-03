@@ -100,6 +100,7 @@ Six routes, all of them real URLs rather than tabs in one page:
 
 | Route | What it is |
 | --- | --- |
+| `/connect` | First run only: where the music comes from. Shown once, to a browser that has never chosen and an instance with nothing but the mock configured. |
 | `/` | Create. One prompt, one press. |
 | `/runs/[id]` | One press of Generate: the takes, beside the recipe that produced them and whatever the provider reported. |
 | `/takes/[id]` | One take: what it sounds like, what was asked, what the model said it did, and what has been rolled from it. |

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { PasswordGate } from "@/components/PasswordGate";
@@ -26,6 +26,9 @@ function typing(e: KeyboardEvent): boolean {
 export function Shell({ children }: { children: React.ReactNode }) {
   const { locked, unlock } = useStore();
   const router = useRouter();
+  const path = usePathname();
+  // First run happens before there is an application to navigate around.
+  const solo = path === "/connect";
   const [navOpen, setNavOpen] = useState(false);
   const [palette, setPalette] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -49,6 +52,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   if (locked) return <PasswordGate onUnlocked={unlock} />;
+  if (solo) {
+    return (
+      <div data-scroll-region className="h-dvh overflow-y-auto">
+        {children}
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">

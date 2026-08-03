@@ -7,6 +7,7 @@ import { ArrowRight, Minus, Plus, Sparkles } from "lucide-react";
 import { estimateLyricsSeconds, type Preset } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
+import { firstRunSeen } from "@/lib/firstRun";
 import { Sig } from "@/components/Sig";
 import { ago } from "@/components/TakeRow";
 
@@ -61,6 +62,15 @@ export default function CreatePage() {
   }, [lyrics, duration, model]);
 
   const onlyMock = catalog.length > 0 && catalog.every((c) => c.provider === "mock");
+
+  // First run, nothing configured: say how to point Lyra at a model before
+  // showing a form whose only option is a sine wave. Once. Anyone who chooses
+  // the mock, or who has a provider working, never sees it.
+  useEffect(() => {
+    if (loading || !onlyMock) return;
+    if (firstRunSeen()) return;
+    router.replace("/connect");
+  }, [loading, onlyMock, router]);
 
   function apply(p: Preset) {
     setPrompt(p.prompt);
@@ -120,7 +130,7 @@ export default function CreatePage() {
             No model is configured, so you are on the offline mock — it proves the
             pipeline works, but it is not music.
           </span>
-          <Link href="/settings" className="btn btn-sm shrink-0">Connect one</Link>
+          <Link href="/connect" className="btn btn-sm shrink-0">Connect one</Link>
         </div>
       )}
 
