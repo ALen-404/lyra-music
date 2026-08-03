@@ -33,12 +33,8 @@ export function PasswordGate({ onUnlocked }: { onUnlocked: () => void }) {
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-6">
-      <h1 className="text-[1.375rem] leading-none font-semibold tracking-[-0.02em] text-ink-100">
-        Lyra
-      </h1>
-      <p className="mt-2 text-[0.8125rem] text-ink-500">
-        This instance is password protected.
-      </p>
+      <h1 className="text-[1.375rem] leading-none font-[560] tracking-[-0.02em]">Lyra</h1>
+      <p className="mt-2 text-[0.8125rem] text-ink3">This instance is password protected.</p>
 
       <form onSubmit={submit} className="mt-6 space-y-3">
         <input
@@ -49,7 +45,7 @@ export function PasswordGate({ onUnlocked }: { onUnlocked: () => void }) {
           autoComplete="current-password"
           placeholder="Password"
           aria-label="Password"
-          className="w-full rounded border border-ink-800 bg-ink-900 px-3 py-2 text-[0.875rem] text-ink-100 outline-none placeholder:text-ink-600 focus:border-gen-500"
+          className="field"
         />
 
         {error && (
@@ -58,16 +54,12 @@ export function PasswordGate({ onUnlocked }: { onUnlocked: () => void }) {
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={busy || !password}
-          className="w-full rounded bg-gen-500 px-4 py-2.5 text-[0.875rem] font-medium text-ink-950 transition hover:bg-gen-400 disabled:cursor-not-allowed disabled:bg-ink-800 disabled:text-ink-600"
-        >
+        <button type="submit" disabled={busy || !password} className="btn btn-primary w-full">
           {busy ? "Checking…" : "Unlock"}
         </button>
       </form>
 
-      <p className="mt-6 font-mono text-[0.6875rem] text-ink-600">
+      <p className="mt-6 font-mono text-[0.6875rem] text-ink4">
         set by LYRA_ACCESS_PASSWORD on the server
       </p>
     </main>

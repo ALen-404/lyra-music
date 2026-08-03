@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import { PlayerProvider } from "@/lib/player";
+import { StoreProvider } from "@/lib/store";
+import { Shell } from "@/components/shell/Shell";
 import "./globals.css";
 
 // Plex rather than the usual geometric sans: it is a technical family with
@@ -41,18 +43,34 @@ export default function RootLayout({
     "http://localhost:8080";
 
   return (
-    <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}>
+    <html lang="en" data-motion="system" className={`${plexSans.variable} ${plexMono.variable}`}>
       <head>
         <script
           // JSON.stringify escapes the value, so a hostile env var cannot break
           // out of the string literal.
           dangerouslySetInnerHTML={{
-            __html: `window.__LYRA_API_URL__=${JSON.stringify(apiUrl)}`,
+            __html:
+              `window.__LYRA_API_URL__=${JSON.stringify(apiUrl)};` +
+              // Applied before first paint. Reading the preference in an effect
+              // would animate one frame at full travel before settling, which
+              // is precisely the frame someone who asked for less motion did
+              // not want to see.
+              `try{var m=localStorage.getItem("lyra.motion");if(m)document.documentElement.dataset.motion=m}catch(e){}`,
           }}
         />
       </head>
       <body className="antialiased">
-        <PlayerProvider>{children}</PlayerProvider>
+        {/*
+          Providers and chrome live above the router outlet, so moving between
+          Create, a run, a take and the library re-renders only `children`.
+          Nothing refetches, and — the reason it is arranged this way — the
+          audio element is never unmounted, so playback survives navigation.
+        */}
+        <StoreProvider>
+          <PlayerProvider>
+            <Shell>{children}</Shell>
+          </PlayerProvider>
+        </StoreProvider>
       </body>
     </html>
   );

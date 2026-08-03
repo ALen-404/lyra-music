@@ -1,96 +1,596 @@
 @import "tailwindcss";
 
 /*
- * Studio graphite, not the usual blue-black.
+ * Design tokens.
  *
- * The neutrals carry a warm bias so the panel reads like equipment rather than
- * a dashboard, and the off-white is the colour of silkscreen on a rack unit
- * rather than pure white. Two accents encode provenance and nothing else:
- * violet for audio a model made, teal for audio you brought. That distinction
- * is the one thing a person should be able to see at a glance in a tool where
- * half the material is synthetic.
+ * Every duration and curve in the app resolves here. A literal millisecond
+ * value or a cubic-bezier() outside this file is a bug — grep for them.
  */
 @theme {
-  --color-ink-950: #0f0e0d;
-  --color-ink-900: #161513;
-  --color-ink-850: #1c1a17;
-  --color-ink-800: #23201c;
-  --color-ink-700: #322e28;
-  --color-ink-600: #4a453d;
-  --color-ink-500: #6e675d;
-  --color-ink-400: #918a7e;
-  --color-ink-300: #b3ab9e;
-  --color-ink-100: #ece7dd;
+  /* A faint surface ladder. In a dark interface depth comes from lightness,
+     not shadow, and large steps read as separate pages rather than layers. */
+  --color-s0: #0a0a0b;
+  --color-s1: #101012;
+  --color-s2: #151517;
+  --color-s3: #1c1c1f;
+  --color-s4: #232327;
 
-  /* Provenance. */
-  --color-gen-400: #b79cff;
-  --color-gen-500: #9878f5;
-  --color-gen-700: #4b3a86;
-  --color-src-400: #5fcfb4;
-  --color-src-700: #2b6b5c;
+  --color-ink: #ededef;
+  --color-ink2: #9a9aa2;
+  --color-ink3: #62626a;
+  --color-ink4: #3e3e45;
 
-  /* State. Kept muted: none of these should outshout the content. */
-  --color-live: #7bd88f;
-  --color-warn: #e5a54b;
-  --color-bad: #e4726a;
+  /* Reserved. Not for chrome, not for borders — the primary action, what is
+     currently playing, and progress. Nothing else. */
+  --color-accent: #7c5cff;
+  --color-accent-hi: #9b83ff;
+  /* Exactly one meaning: audio you brought, rather than audio a model made. */
+  --color-src: #4fc3a9;
+  --color-ok: #4ade80;
+  --color-warn: #fbbf24;
+  --color-bad: #f87171;
+
+  --radius-1: 4px;
+  --radius-2: 6px;
+  --radius-3: 8px;
+  --radius-4: 12px;
+  --radius-5: 16px;
 
   --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
-/* The background lives on html as well as body. Body's background normally
-   propagates to the canvas, but not every renderer does it — headless Chrome
-   paints white margins — and a page whose background depends on propagation is
-   one screenshot away from looking broken. */
-html {
-  color-scheme: dark;
-  background: var(--color-ink-950);
-}
+:root {
+  /* Alpha hairlines, so one value sits correctly on every surface instead of
+     needing a variant per layer. */
+  --hairline: rgba(255, 255, 255, 0.07);
+  --hairline-2: rgba(255, 255, 255, 0.13);
+  /* Anything that IS the boundary of a control, which must clear 3:1. */
+  --edge: rgba(255, 255, 255, 0.32);
 
-body {
-  background: var(--color-ink-950);
-  color: var(--color-ink-100);
-  font-family: var(--font-sans);
-  min-height: 100dvh;
-  /* Plex Sans sits a touch tight by default at UI sizes. */
-  letter-spacing: 0.005em;
+  --m-0: 0ms;
+  --m-press: 80ms;
+  --m-1: 120ms;
+  --m-2: 180ms;
+  --m-3: 240ms;
+  --m-4: 320ms;
+  --m-5: 480ms;
+  --m-shimmer: 1400ms;
+  --m-stagger: 40ms;
+  --m-travel: 8px;
+  --press-sm: 0.97;
+  --press-md: 0.985;
+  --press-lg: 0.995;
+
+  /* Selection tree, no exceptions: entering uses ease-out, leaving uses
+     ease-in, moving something already on screen uses ease-std, constant
+     motion uses linear. Unsure means ease-out. */
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-in: cubic-bezier(0.3, 0, 0.8, 0.15);
+
+  --transport-h: 64px;
+  color-scheme: dark;
 }
 
 /*
- * Data gets tabular figures everywhere. Seeds, timecodes and byte counts are
- * read by comparison — they need to line up in a column.
+ * Reduced motion is the same design in a quieter register, not a kill switch.
+ * Travel goes to zero and everything collapses to a crossfade, but progress,
+ * the playhead and the focus ring keep full fidelity — they are information
+ * rather than decoration.
  */
-.font-mono {
+:root[data-motion="reduced"] {
+  --m-2: 100ms;
+  --m-3: 100ms;
+  --m-4: 100ms;
+  --m-5: 100ms;
+  --m-travel: 0px;
+  --press-sm: 1;
+  --press-md: 1;
+  --press-lg: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion="system"] {
+    --m-2: 100ms;
+    --m-3: 100ms;
+    --m-4: 100ms;
+    --m-5: 100ms;
+    --m-travel: 0px;
+  }
+}
+
+/* The background lives on html as well as body. Body's background normally
+   propagates to the canvas, but not every renderer does it, and a page whose
+   background depends on propagation is one screenshot away from looking
+   broken. */
+html {
+  background: var(--color-s0);
+}
+
+body {
+  background: var(--color-s0);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  min-height: 100dvh;
+  letter-spacing: 0.005em;
+  /* Chrome is not prose. Anything worth copying opts back in with .pick. */
+  user-select: none;
+}
+
+.pick {
+  user-select: text;
+}
+
+/* Data gets tabular figures everywhere: seeds, timecodes and costs are read by
+   comparison, so they have to line up in a column. */
+.font-mono,
+.tnum {
   font-variant-numeric: tabular-nums;
+}
+.font-mono {
   letter-spacing: -0.01em;
 }
 
-/* A silkscreen label: small, spaced, quiet. Used for field names and section
-   headers, which is what keeps them from competing with the content. */
+/* A silkscreen label. Small and spaced, so field names never compete with
+   their contents. */
 .label {
-  font-size: 0.6875rem;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
   line-height: 1;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--color-ink-500);
+  color: var(--color-ink3);
 }
 
-/* Focus has to be visible on a dark panel without a glowing halo. */
-:where(input, textarea, select, button, a, [tabindex]):focus-visible {
-  outline: 2px solid var(--color-gen-400);
+/* Designed, not browser-default. Never the accent as the ring colour — it has
+   to stay legible on top of the accent-filled primary button. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #e8e4e1;
   outline-offset: 2px;
+  border-radius: inherit;
 }
 
 ::selection {
-  background: var(--color-gen-700);
-  color: var(--color-ink-100);
+  background: rgba(124, 92, 255, 0.35);
+}
+
+/* Nothing focusable may hide behind the docked transport. */
+[data-scroll-region] {
+  scroll-padding-bottom: calc(var(--transport-h) + 24px);
+}
+
+/* Height that animates without touching a layout property. */
+.reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--m-3) var(--ease-out);
+}
+.reveal[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+.reveal > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* First paint only. Re-staggering something people repeat is the single most
+   common way an interface reads as slow. */
+.stagger > * {
+  animation: enter var(--m-3) var(--ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 7) * var(--m-stagger));
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--m-travel));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A translated pseudo-element, never background-position. */
+.shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  animation: shimmer var(--m-shimmer) linear infinite;
+}
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+:root[data-motion="reduced"] .shimmer::after {
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+  :root[data-motion="system"] .shimmer::after,
+  :root[data-motion="system"] .stagger > * {
+    animation: none;
+  }
+}
+
+/*
+ * Components.
+ *
+ * In @layer components on purpose: unlayered CSS outranks Tailwind's utility
+ * layer, so a plain `.btn { padding }` would quietly beat `px-3` at the call
+ * site. Inside the layer, utilities win — which is the order you want.
+ */
+@layer components {
+  /* --- primitives ---------------------------------------------------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    white-space: nowrap;
+    border-radius: var(--radius-3);
+    padding: 8px 14px;
+    font-size: 0.8125rem;
+    background: var(--color-s2);
+    border: 1px solid var(--hairline);
+    color: var(--color-ink2);
+    transition:
+      background var(--m-1) var(--ease-out),
+      color var(--m-1) var(--ease-out),
+      border-color var(--m-1) var(--ease-out),
+      transform var(--m-press) var(--ease-out);
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--color-s3);
+    color: var(--color-ink);
+    border-color: var(--hairline-2);
+    transition-duration: var(--m-0);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(var(--press-md));
+  }
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+  .btn-primary {
+    background: var(--color-accent);
+    border-color: transparent;
+    color: #0b0a14;
+    font-weight: 550;
+    padding: 9px 18px;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--color-accent);
+    opacity: 0.88;
+  }
+  .btn-primary:disabled {
+    background: var(--color-s3);
+    color: var(--color-ink3);
+    opacity: 1;
+  }
+  .btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    padding: 6px 9px;
+    font-size: 0.78125rem;
+  }
+  .btn-sm {
+    padding: 5px 10px;
+    font-size: 0.75rem;
+  }
+
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-2);
+    color: var(--color-ink3);
+    transition:
+      background var(--m-1) var(--ease-out),
+      color var(--m-1) var(--ease-out),
+      transform var(--m-press) var(--ease-out);
+  }
+  .icon-btn:hover {
+    background: var(--color-s3);
+    color: var(--color-ink);
+    transition-duration: var(--m-0);
+  }
+  .icon-btn:active {
+    transform: scale(var(--press-sm));
+  }
+
+  .chip {
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    padding: 3px 11px;
+    font-size: 0.78125rem;
+    color: var(--color-ink2);
+    transition:
+      background var(--m-1) var(--ease-out),
+      color var(--m-1) var(--ease-out),
+      border-color var(--m-1) var(--ease-out);
+  }
+  .chip:hover {
+    background: var(--color-s2);
+    color: var(--color-ink);
+    transition-duration: var(--m-0);
+  }
+  .chip[aria-pressed="true"] {
+    background: var(--color-s3);
+    color: var(--color-ink);
+    border-color: var(--color-accent);
+  }
+
+  /* --edge, not --hairline: this is the boundary of a control, and it has to
+     clear 3:1 against the surface behind it. */
+  .field {
+    width: 100%;
+    background: var(--color-s1);
+    color: var(--color-ink);
+    font: inherit;
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-3);
+    padding: 8px 10px;
+    outline: none;
+    user-select: text;
+    transition: border-color var(--m-1) var(--ease-out);
+  }
+  .field::placeholder {
+    color: var(--color-ink4);
+  }
+  .field:hover {
+    border-color: rgba(255, 255, 255, 0.42);
+  }
+
+  /* --- page furniture ------------------------------------------------- */
+  .pane {
+    padding: 26px 30px 40px;
+    max-width: 1080px;
+  }
+  .title {
+    font-size: 1.25rem;
+    font-weight: 560;
+    letter-spacing: -0.02em;
+    outline: none;
+  }
+  .sub {
+    margin-top: 5px;
+    font-size: 0.8125rem;
+    color: var(--color-ink3);
+  }
+  .sec {
+    margin: 30px 0 14px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--hairline);
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .panel {
+    background: var(--color-s1);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-4);
+    padding: 14px;
+  }
+  .empty {
+    border: 1px dashed var(--hairline);
+    border-radius: var(--radius-5);
+    padding: 44px 24px;
+    text-align: center;
+  }
+  .fail {
+    border-left: 2px solid var(--color-bad);
+    padding-left: 11px;
+  }
+  .fail code {
+    display: block;
+    margin-top: 5px;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    color: var(--color-bad);
+    user-select: text;
+  }
+
+  /* Recipe readout. Left column fixed so the values line up as a block. */
+  .kv {
+    display: grid;
+    grid-template-columns: 118px 1fr;
+    gap: 5px 12px;
+    font-family: var(--font-mono);
+    font-size: 0.71875rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .kv dt {
+    color: var(--color-ink4);
+  }
+  .kv dd {
+    color: var(--color-ink2);
+    user-select: text;
+    word-break: break-word;
+  }
+  /* A value nobody chose. Saying so is the difference between a record and a
+     list of numbers. */
+  .kv dd.def::after {
+    content: "default";
+    margin-left: 7px;
+    font-size: 0.59375rem;
+    padding: 0 4px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-1);
+    color: var(--color-ink4);
+  }
+
+  .tabs {
+    display: flex;
+    gap: 2px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .tabs button {
+    padding: 8px 12px;
+    font-size: 0.8125rem;
+    color: var(--color-ink3);
+    border-bottom: 1px solid transparent;
+    margin-bottom: -1px;
+    transition: color var(--m-1) var(--ease-out);
+  }
+  .tabs button:hover {
+    color: var(--color-ink2);
+    transition-duration: var(--m-0);
+  }
+  .tabs button[aria-selected="true"] {
+    color: var(--color-ink);
+    border-bottom-color: var(--color-accent);
+  }
+
+  /* --- take rows and cards -------------------------------------------- */
+  .row {
+    display: grid;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: var(--radius-3);
+    text-align: left;
+    width: 100%;
+    /* A library of hundreds only paints what is on screen. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56px;
+    transition: background var(--m-1) var(--ease-out);
+  }
+  .row:hover {
+    background: var(--color-s1);
+    transition-duration: var(--m-0);
+  }
+  .row[data-on="true"] {
+    background: var(--color-s2);
+  }
+
+  .card {
+    text-align: left;
+    border-radius: var(--radius-4);
+    padding: 9px;
+    background: var(--color-s1);
+    border: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition:
+      background var(--m-1) var(--ease-out),
+      border-color var(--m-1) var(--ease-out),
+      transform var(--m-press) var(--ease-out);
+  }
+  .card:hover {
+    background: var(--color-s2);
+    border-color: var(--hairline-2);
+    transition-duration: var(--m-0);
+  }
+  .card:active {
+    transform: scale(var(--press-lg));
+  }
+  .card[data-on="true"] {
+    border-color: var(--color-accent);
+    background: var(--color-s2);
+  }
+
+  /* --- audio ----------------------------------------------------------- */
+  .wave {
+    display: flex;
+    align-items: center;
+    gap: 1.5px;
+    height: 34px;
+  }
+  .wave i {
+    flex: 1;
+    background: #4a4a52;
+    border-radius: 1px;
+  }
+  .wave i[data-on="true"] {
+    background: var(--color-accent);
+  }
+
+  /* Three bars, one meaning: this is the audible one. */
+  .eq {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 1.5px;
+    height: 11px;
+  }
+  .eq i {
+    width: 2px;
+    background: var(--color-accent);
+    animation: eq 0.9s linear infinite;
+  }
+  .eq i:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .eq i:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  @keyframes eq {
+    0%,
+    100% {
+      height: 3px;
+    }
+    50% {
+      height: 11px;
+    }
+  }
+  :root[data-motion="reduced"] .eq i {
+    animation: none;
+    height: 7px;
+  }
+
+  .track {
+    height: 2px;
+    background: var(--color-s3);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .track i {
+    display: block;
+    height: 100%;
+    background: var(--color-accent);
+    transform-origin: left;
+    transition: transform var(--m-4) linear;
+  }
+
+  /* --- status --------------------------------------------------------- */
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+    flex: none;
+  }
+  .dot[data-tone="ok"] { background: var(--color-ok); }
+  .dot[data-tone="bad"] { background: var(--color-bad); }
+  .dot[data-tone="warn"] { background: var(--color-warn); }
+  .dot[data-tone="idle"] { background: var(--color-ink4); }
+  .dot[data-tone="checking"] {
+    background: var(--color-ink2);
+    animation: pulse 2s var(--ease-out) infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
+  /* Something is wrong with the instance itself, not with one take. */
+  .strip {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    background: rgba(251, 191, 36, 0.08);
+    border-bottom: 1px solid rgba(251, 191, 36, 0.2);
+    font-size: 0.78125rem;
+    color: var(--color-warn);
   }
 }

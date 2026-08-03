@@ -56,8 +56,8 @@ export function Waveform({
         height: 48,
         // Unplayed audio is a neutral so it stays legible without competing;
         // the accent is reserved for how far you have listened.
-        waveColor: "#4f4a43",
-        progressColor: tone === "src" ? "#5fcfb4" : "#b79cff",
+        waveColor: "#4a4a52",
+        progressColor: tone === "src" ? "#4fc3a9" : "#7c5cff",
         cursorWidth: 0,
         barWidth: 2,
         barGap: 1,
@@ -99,7 +99,7 @@ export function Waveform({
 
   if (failed) {
     return (
-      <p className="border-l-2 border-l-bad py-1 pl-3 text-[0.8125rem] text-bad">
+      <p className="fail text-[0.8125rem] text-ink2">
         Could not decode this audio.{" "}
         <a href={url} className="underline underline-offset-2" download>
           Download it
@@ -115,7 +115,7 @@ export function Waveform({
       {!ready && (
         // A skeleton the same height as the waveform, so the row does not jump
         // when peaks arrive.
-        <div className="absolute inset-0 animate-pulse rounded-sm bg-ink-850" />
+        <div className="absolute inset-0 animate-pulse rounded-1 bg-s2" />
       )}
     </div>
   );

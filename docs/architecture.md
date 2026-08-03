@@ -94,17 +94,45 @@ accrete around it is not.
 
 ## Frontend
 
-Next.js 15 App Router, TypeScript, Tailwind v4. The pieces worth knowing:
+Next.js 15 App Router, TypeScript, Tailwind v4.
+
+Six routes, all of them real URLs rather than tabs in one page:
+
+| Route | What it is |
+| --- | --- |
+| `/` | Create. One prompt, one press. |
+| `/runs/[id]` | One press of Generate: the takes, beside the recipe that produced them and whatever the provider reported. |
+| `/takes/[id]` | One take: what it sounds like, what was asked, what the model said it did, and what has been rolled from it. |
+| `/library` | Everything, searchable by prompt **or seed**, filterable down to roots and leaves. |
+| `/lineage` | The archive as the forest it already is. |
+| `/settings` | What is configured, and whether the credentials actually work. |
+
+They are routes and not view state for one reason that matters: the root layout
+persists across client-side navigation, so the audio element is never
+unmounted. Playback survives moving around, and every screen is still a link
+you can send someone.
+
+The pieces worth knowing:
 
 - [`lib/api.ts`](../apps/web/src/lib/api.ts) — the typed client. Its types mirror
   the Go structs by hand; there is no generated contract yet, so changing one
   side means changing the other.
-- [`components/BatchGroup.tsx`](../apps/web/src/components/BatchGroup.tsx) —
-  takes requested together, under the prompt that produced them.
-- [`components/TakeCard.tsx`](../apps/web/src/components/TakeCard.tsx) — one
-  take, its seed and recipe, and the two verbs. Opens an SSE stream only while
-  the take is unfinished and closes it when it settles, so a long history costs
-  one connection per in-flight take rather than one per row.
+- [`lib/store.tsx`](../apps/web/src/lib/store.tsx) — one fetch of the library,
+  shared by every route, mounted in the root layout. It also owns the SSE
+  streams: one per unfinished take, opened here rather than in the row that
+  shows it, so a take finishes whether or not anything is currently rendering
+  it. A long history costs one connection per in-flight take, not one per row.
+- [`lib/player.tsx`](../apps/web/src/lib/player.tsx) — the single audio element.
+  It lives above the router outlet, which is why playback survives navigating
+  between Create, a run, a take and the library.
+- [`lib/signature.ts`](../apps/web/src/lib/signature.ts) — a take's signature
+  mark, drawn from its seed. Deterministic on purpose: the same seed must give
+  the same mark, because the mark is a picture of the recipe rather than
+  decoration. Cached per (seed, size) as a data URI, so a library of hundreds
+  puts no canvases in the document.
+- [`components/shell/`](../apps/web/src/components/shell) — the rail, the
+  transport, and the command palette. Rendered once in the root layout and
+  never remounted.
 - [`components/Waveform.tsx`](../apps/web/src/components/Waveform.tsx) —
   wavesurfer.js, imported dynamically inside the effect because it touches the
   DOM and `AudioContext` on construction. A static import breaks the server

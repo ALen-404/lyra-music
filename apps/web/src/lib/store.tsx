@@ -1,0 +1,262 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  createGeneration,
+  getCatalog,
+  getLibrary,
+  getPresets,
+  getUsage,
+  isTerminal,
+  listGenerations,
+  pruneUnfavourited,
+  setFavourite as apiFavourite,
+  streamGeneration,
+  UnauthorizedError,
+  type CatalogEntry,
+  type CreateGenerationInput,
+  type Generation,
+  type Library,
+  type Model,
+  type Preset,
+  type Usage,
+} from "./api";
+
+/**
+ * One fetch of the library, shared by every route.
+ *
+ * It lives in the root layout rather than in a page so navigating between
+ * Create, Library and a take does not refetch, does not lose scroll state and
+ * — the part that matters — does not unmount the audio element.
+ */
+interface Store {
+  loading: boolean;
+  locked: boolean;
+  error: string | null;
+
+  catalog: CatalogEntry[];
+  takes: Generation[];
+  runs: Run[];
+  presets: Preset[];
+  usage: Usage | null;
+  library: Library | null;
+
+  takeById: (id: string) => Generation | undefined;
+  runById: (id: string) => Run | undefined;
+  modelOf: (g: Pick<Generation, "provider" | "model">) => Model | null;
+  childrenOf: (id: string) => Generation[];
+
+  queue: (input: CreateGenerationInput) => Promise<Generation[]>;
+  toggleFavourite: (id: string) => Promise<void>;
+  prune: () => Promise<void>;
+  reload: () => void;
+  unlock: () => void;
+}
+
+/**
+ * One press of Generate.
+ *
+ * The API groups takes by batchId; anything older than batching, or queued one
+ * at a time, is a run of one. Naming it a run rather than a batch is not
+ * cosmetic — a run has a page, a cost and a record of what was asked, and
+ * "batch" implies the takes are the point when the recipe is.
+ */
+export interface Run {
+  id: string;
+  takes: Generation[];
+  prompt: string;
+  provider: string;
+  model: string;
+  createdAt: string;
+}
+
+function toRuns(takes: Generation[]): Run[] {
+  const order: string[] = [];
+  const byKey = new Map<string, Generation[]>();
+  for (const t of takes) {
+    const key = t.batchId ?? t.id;
+    if (!byKey.has(key)) {
+      byKey.set(key, []);
+      order.push(key);
+    }
+    byKey.get(key)!.push(t);
+  }
+  return order.map((id) => {
+    // Oldest first inside a run, so "take 2" keeps meaning the same take as
+    // its siblings land.
+    const group = byKey.get(id)!.slice().reverse();
+    const first = group[0];
+    return {
+      id,
+      takes: group,
+      prompt: first.prompt,
+      provider: first.provider,
+      model: first.model,
+      createdAt: first.createdAt,
+    };
+  });
+}
+
+const Ctx = createContext<Store | null>(null);
+
+export function useStore(): Store {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error("useStore must be used inside StoreProvider");
+  return ctx;
+}
+
+export function StoreProvider({ children }: { children: React.ReactNode }) {
+  const [loading, setLoading] = useState(true);
+  const [locked, setLocked] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
+  const [takes, setTakes] = useState<Generation[]>([]);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [library, setLibrary] = useState<Library | null>(null);
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [c, t, p, u, l] = await Promise.all([
+          getCatalog(),
+          listGenerations(200),
+          getPresets(),
+          getUsage(),
+          getLibrary(),
+        ]);
+        if (cancelled) return;
+        setCatalog(c);
+        setTakes(t);
+        setPresets(p);
+        setUsage(u);
+        setLibrary(l);
+        setLocked(false);
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof UnauthorizedError) setLocked(true);
+        else setError(err instanceof Error ? err.message : "could not reach the API");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [nonce]);
+
+  /*
+   * One SSE subscription per unfinished take, opened here rather than in a
+   * card.
+   *
+   * Progress used to belong to the row that showed it, which meant navigating
+   * away from a running take stopped watching it and you came back to a stale
+   * "queued". Owning the streams at the store means a take finishes whether or
+   * not anything is currently rendering it, and every screen sees the same
+   * frame at the same time.
+   */
+  const streams = useRef(new Map<string, () => void>());
+  useEffect(() => {
+    const live = streams.current;
+    for (const take of takes) {
+      if (isTerminal(take.status) || live.has(take.id)) continue;
+      live.set(
+        take.id,
+        streamGeneration(take.id, (e) => {
+          setTakes((prev) =>
+            prev.map((t) => (t.id === e.id ? { ...t, ...e } : t)),
+          );
+          if (isTerminal(e.status)) {
+            live.delete(e.id);
+            // The row now needs fields the progress frame does not carry —
+            // seed, meta, the provider's own report — so re-read the take.
+            void listGenerations(200).then(setTakes).catch(() => {});
+            void getLibrary().then(setLibrary).catch(() => {});
+          }
+        }),
+      );
+    }
+  }, [takes]);
+
+  useEffect(() => {
+    const live = streams.current;
+    return () => {
+      for (const close of live.values()) close();
+      live.clear();
+    };
+  }, []);
+
+  // Counters move the moment something is queued, not when it finishes — the
+  // money is already spent by then.
+  const refreshCounts = useCallback(() => {
+    void getUsage().then(setUsage).catch(() => {});
+    void getLibrary().then(setLibrary).catch(() => {});
+  }, []);
+
+  const queue = useCallback(
+    async (input: CreateGenerationInput) => {
+      const created = await createGeneration(input);
+      setTakes((prev) => [...created, ...prev]);
+      refreshCounts();
+      return created;
+    },
+    [refreshCounts],
+  );
+
+  const toggleFavourite = useCallback(async (id: string) => {
+    let next = false;
+    // Optimistic: a star should feel instant, and the worst case is one stale
+    // icon that the next load corrects.
+    setTakes((prev) =>
+      prev.map((t) => (t.id === id ? ((next = !t.favourite), { ...t, favourite: next }) : t)),
+    );
+    try {
+      await apiFavourite(id, next);
+      void getLibrary().then(setLibrary).catch(() => {});
+    } catch {
+      setTakes((prev) => prev.map((t) => (t.id === id ? { ...t, favourite: !next } : t)));
+    }
+  }, []);
+
+  const prune = useCallback(async () => {
+    await pruneUnfavourited();
+    const [t, l] = await Promise.all([listGenerations(200), getLibrary()]);
+    setTakes(t);
+    setLibrary(l);
+  }, []);
+
+  const value = useMemo<Store>(() => {
+    const byId = new Map(takes.map((t) => [t.id, t]));
+    const runs = toRuns(takes);
+    const runById = new Map(runs.map((r) => [r.id, r]));
+    return {
+      loading, locked, error, catalog, takes, runs, presets, usage, library,
+      takeById: (id) => byId.get(id),
+      runById: (id) => runById.get(id),
+      modelOf: (g) => {
+        const entry = catalog.find((c) => c.provider === g.provider);
+        return entry?.models.find((m) => m.id === g.model) ?? null;
+      },
+      childrenOf: (id) => takes.filter((t) => t.parentId === id || t.sourceId === id),
+      queue,
+      toggleFavourite,
+      prune,
+      reload: () => setNonce((n) => n + 1),
+      unlock: () => { setLocked(false); setLoading(true); setNonce((n) => n + 1); },
+    };
+  }, [loading, locked, error, catalog, takes, presets, usage, library, queue, toggleFavourite, prune]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
