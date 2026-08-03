@@ -187,6 +187,25 @@ so a provider that ignores it never pays to open it. **Only declare what you
 have confirmed works**: the UI hides verbs a model does not advertise, and a
 button that cannot work is worse than an absent one.
 
+### Never store what you cannot check
+
+A provider records facts about a run that Lyra then presents as true. Two rules
+follow, both learned the hard way:
+
+- **A capability is not real because a document says so.** ACE-Step's client
+  declared extend, repaint and cover for a release while never uploading the
+  source audio, and stored the results as derivations of takes the server had
+  never seen.
+- **When the server reports something you also asked for, compare them.**
+  ACE-Step returns `seed_value`, the seed it actually used. Lyra sends a seed
+  and records that same field — and for a release the two were never compared,
+  while `use_random_seed` defaulted to true and made the sent seed a no-op. The
+  evidence that the record was wrong was already in the row.
+
+So a provider that both asks for something and is told what happened should
+fail the take when they disagree, rather than storing the request and hoping.
+`ACEStep.download` is the worked example.
+
 **A provider that declares one of these must consume `Request.Source`**, and
 must return an error if it cannot. Ignoring the opener does not fail — the model
 generates from the prompt alone and returns audio of about the right length, so

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -140,24 +141,77 @@ func (a *ACEStep) Models() []Model {
 	return models
 }
 
+// aceModelNames reads the model list out of whichever shape the server sends:
+// objects under data.models, bare strings under data, or bare strings under
+// models.
+func aceModelNames(raw []byte) ([]string, error) {
+	var body struct {
+		Data   json.RawMessage `json:"data"`
+		Models json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+
+	for _, candidate := range []json.RawMessage{body.Models, body.Data} {
+		if len(candidate) == 0 {
+			continue
+		}
+		if names := aceNamesFrom(candidate); len(names) > 0 {
+			return names, nil
+		}
+		// data may be an object wrapping the list.
+		var wrapper struct {
+			Models json.RawMessage `json:"models"`
+		}
+		if json.Unmarshal(candidate, &wrapper) == nil && len(wrapper.Models) > 0 {
+			if names := aceNamesFrom(wrapper.Models); len(names) > 0 {
+				return names, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// aceNamesFrom accepts ["a","b"] or [{"name":"a"},{"name":"b"}].
+func aceNamesFrom(raw json.RawMessage) []string {
+	var strs []string
+	if json.Unmarshal(raw, &strs) == nil {
+		return strs
+	}
+	var objs []struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(raw, &objs) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(objs))
+	for _, o := range objs {
+		if o.Name != "" {
+			out = append(out, o.Name)
+		}
+	}
+	return out
+}
+
 func (a *ACEStep) fetchModels(ctx context.Context) ([]Model, error) {
 	raw, err := a.get(ctx, "/v1/models")
 	if err != nil {
 		return nil, err
 	}
 
-	// The server has reported this under a couple of shapes across releases;
-	// accept either rather than break on an upgrade.
-	var body struct {
-		Data   []string `json:"data"`
-		Models []string `json:"models"`
-	}
-	if err := json.Unmarshal(raw, &body); err != nil {
+	/*
+	 * Three shapes, because getting this wrong is silent.
+	 *
+	 * The published API returns `data.models` as objects with a `name`. This
+	 * client decoded `data` as an array of strings — so against that server the
+	 * unmarshal errors, Models() falls back to the single hardcoded turbo
+	 * entry, and the operator sees a catalogue with no relationship to what is
+	 * loaded on their machine while everything appears to work.
+	 */
+	names, err := aceModelNames(raw)
+	if err != nil {
 		return nil, err
-	}
-	names := body.Models
-	if len(names) == 0 {
-		names = body.Data
 	}
 
 	out := make([]Model, 0, len(names))
@@ -255,7 +309,17 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 	}
 	if req.Seed != nil {
 		input["seed"] = *req.Seed
+		// Without this the seed is ignored. ACE-Step's own parameter table says
+		// use_random_seed defaults to true and documents seed as "Specify seed
+		// (when use_random_seed=false)" — so every take Lyra has produced on
+		// this provider recorded a seed the model did not use, while the seed
+		// it actually used was sitting in the response the whole time and
+		// nothing compared them.
+		input["use_random_seed"] = false
 	}
+	// batch_size defaults to 2 upstream, and Lyra reads one file. Every run has
+	// been generating two and paying for both.
+	input["batch_size"] = 1
 	// Extra reaches the model untouched, which is where bpm, key_scale,
 	// time_signature and inference_steps arrive from the caller.
 	for k, v := range req.Extra {
@@ -295,7 +359,7 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 		switch res.Status {
 		case 1:
 			onProgress(Progress{Percent: 92, Message: "downloading audio"})
-			return a.download(ctx, res, req.DurationSec)
+			return a.download(ctx, res, req)
 		case 2:
 			return nil, &APIError{Provider: "acestep", Phase: "generating",
 				Raw: firstNonEmpty(res.Error, "the server reported a failed task")}
@@ -315,34 +379,95 @@ func (a *ACEStep) poll(ctx context.Context, taskID string) (*aceResult, error) {
 		return nil, err
 	}
 
-	// The result object arrives as a JSON string inside the envelope, keyed by
-	// task id, which is why this is decoded in two steps rather than one.
-	var env struct {
-		Data map[string]json.RawMessage `json:"data"`
+	/*
+	 * Both envelope shapes, because the documentation and this client disagree
+	 * and neither can be settled from here.
+	 *
+	 * ACE-Step's published API returns `data` as an array of {task_id, status,
+	 * result}, where `result` is a JSON-encoded *string* holding an array of
+	 * result objects. This client was written against a map keyed by task id.
+	 * One of them is a version the other has not seen, and telling which needs
+	 * a GPU box rather than a document — so this accepts either. Whichever an
+	 * operator's build actually speaks, it works, and no upgrade breaks it.
+	 */
+	entry, err := aceEntry(raw, taskID)
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, fmt.Errorf("decode acestep result envelope: %w", err)
+	if entry == nil {
+		return &aceResult{Status: 0}, nil // not visible yet; keep waiting
+	}
+	return decodeAceResult(entry)
+}
+
+// aceEntry finds this task's payload in either envelope shape, returning nil
+// when the task is not in the response yet.
+func aceEntry(raw []byte, taskID string) (json.RawMessage, error) {
+	var asArray struct {
+		Data []struct {
+			TaskID string          `json:"task_id"`
+			Status int             `json:"status"`
+			Result json.RawMessage `json:"result"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &asArray); err == nil && asArray.Data != nil {
+		for _, e := range asArray.Data {
+			if e.TaskID != taskID {
+				continue
+			}
+			if len(e.Result) == 0 || string(e.Result) == "null" {
+				// Accepted but not finished: the envelope carries the status
+				// even when there is no result to decode yet.
+				return json.RawMessage(fmt.Sprintf(`{"status":%d}`, e.Status)), nil
+			}
+			return e.Result, nil
+		}
+		return nil, nil
 	}
 
-	entry, ok := env.Data[taskID]
+	var asMap struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &asMap); err != nil {
+		return nil, fmt.Errorf("decode acestep result envelope: %w", err)
+	}
+	entry, ok := asMap.Data[taskID]
 	if !ok {
-		return &aceResult{Status: 0}, nil // not visible yet; keep waiting
+		return nil, nil
+	}
+	return entry, nil
+}
+
+// decodeAceResult unwraps a result that may be an object, a JSON string holding
+// an object, or a JSON string holding an array of them.
+func decodeAceResult(entry json.RawMessage) (*aceResult, error) {
+	body := entry
+	var nested string
+	if json.Unmarshal(entry, &nested) == nil {
+		body = json.RawMessage(nested)
 	}
 
 	var res aceResult
-	if err := json.Unmarshal(entry, &res); err != nil {
-		var nested string
-		if json.Unmarshal(entry, &nested) != nil {
-			return nil, fmt.Errorf("decode acestep result: %w", err)
-		}
-		if err := json.Unmarshal([]byte(nested), &res); err != nil {
-			return nil, fmt.Errorf("decode nested acestep result: %w", err)
-		}
+	if err := json.Unmarshal(body, &res); err == nil {
+		return &res, nil
 	}
-	return &res, nil
+
+	var many []aceResult
+	if err := json.Unmarshal(body, &many); err != nil {
+		return nil, fmt.Errorf("decode acestep result: %w", err)
+	}
+	if len(many) == 0 {
+		return &aceResult{Status: 0}, nil
+	}
+	// batch_size is pinned to 1 on the way out, so a longer list means the
+	// server ignored it; the first entry is the one whose file gets downloaded.
+	return &many[0], nil
 }
 
-func (a *ACEStep) download(ctx context.Context, res *aceResult, requestedSec float64) (*Result, error) {
+// asked is the generation request, carried here so the seed the server reports
+// can be checked against the one Lyra sent rather than merely recorded.
+func (a *ACEStep) download(ctx context.Context, res *aceResult, asked Request) (*Result, error) {
+	requestedSec := asked.DurationSec
 	if res.File == "" {
 		return nil, &APIError{Provider: "acestep", Phase: "downloading",
 			Raw: "task succeeded but reported no file"}
@@ -371,6 +496,36 @@ func (a *ACEStep) download(ctx context.Context, res *aceResult, requestedSec flo
 	meta := map[string]any{"provider": "acestep"}
 	if res.SeedValue != "" {
 		meta["seedUsed"] = res.SeedValue
+	}
+	if asked.Seed != nil {
+		meta["requestedSeed"] = *asked.Seed
+	}
+
+	/*
+	 * The reconciliation, which is the actual deliverable.
+	 *
+	 * The flag above is a fix based on reading someone else's documentation,
+	 * and this project has been burned once by trusting exactly that. So the
+	 * claim checks itself on every call: the server reports the seed it used,
+	 * Lyra knows the one it asked for, and a take whose seed is not the seed it
+	 * recorded is not a take this product can honestly keep.
+	 *
+	 * Failing is the right outcome rather than storing it with a warning. A
+	 * seed that did not produce the audio is worse than no take, because the
+	 * whole product is the promise that the row is true.
+	 */
+	if asked.Seed != nil && res.SeedValue != "" {
+		used := strings.TrimSpace(strings.Split(res.SeedValue, ",")[0])
+		if used != strconv.FormatInt(*asked.Seed, 10) {
+			return nil, &APIError{
+				Provider: "acestep", Phase: "generating",
+				Raw: fmt.Sprintf(
+					"the server used seed %s, not the %d Lyra asked for — this take "+
+						"would not be reproducible from its own record. The server may "+
+						"be ignoring use_random_seed; check its version.",
+					used, *asked.Seed),
+			}
+		}
 	}
 	if res.Prompt != "" {
 		// The planner rewrites the caption by default, so this is frequently
