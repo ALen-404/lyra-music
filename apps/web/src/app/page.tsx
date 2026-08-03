@@ -104,9 +104,14 @@ export default function CreatePage() {
   }
 
   // G, because this screen has exactly one verb.
+  //
+  // Not while a dialog is open: the shortcut sheet lists "G — Generate", so
+  // reading it and then pressing G to see what it does queued eight paid takes
+  // and navigated away behind the sheet the user was still looking at.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== "g" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
       e.preventDefault();
@@ -167,7 +172,7 @@ export default function CreatePage() {
           rows={2}
           aria-label="Prompt"
           placeholder="Describe the style, instruments, and mood…"
-          className="field-sizing-content w-full resize-none select-text border-0 border-b border-[var(--edge)] bg-transparent pb-3 text-[1.1875rem] leading-[1.35] tracking-[-0.02em] outline-none placeholder:text-ink4"
+          className="field-sizing-content w-full resize-none select-text border-0 border-b border-[var(--edge)] bg-transparent pb-3 text-[1.1875rem] leading-[1.35] tracking-[-0.02em] outline-none placeholder:text-ink3"
         />
 
         {model?.supportsLyrics && (
@@ -281,11 +286,11 @@ export default function CreatePage() {
             <Sig seed={last.takes[0]?.seed} size={40} />
             <span className="min-w-0">
               <span className="block truncate text-[0.8125rem]">{last.prompt}</span>
-              <span className="mt-px block font-mono text-[0.65rem] text-ink4">
+              <span className="mt-px block font-mono text-[0.65rem] text-ink3">
                 {last.provider} · {last.takes.length} take{last.takes.length > 1 ? "s" : ""} · {ago(last.createdAt)}
               </span>
             </span>
-            <ArrowRight size={15} className="text-ink4" />
+            <ArrowRight size={15} className="text-ink3" />
           </Link>
         ) : (
           <p className="px-2.5 py-3 text-[0.8125rem] text-ink3">

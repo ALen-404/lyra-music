@@ -107,7 +107,7 @@ export default function ConnectPage() {
             />
             <span className="min-w-0 text-left">
               <span className="block text-[0.84375rem]">{o.name}</span>
-              <span className="mt-1 block font-mono text-[0.6875rem] leading-relaxed text-ink4">
+              <span className="mt-1 block font-mono text-[0.6875rem] leading-relaxed text-ink3">
                 {o.truth}
               </span>
             </span>
@@ -176,7 +176,7 @@ export default function ConnectPage() {
                 <span>
                   connected · <span className="text-ink">{result.provider}</span>
                   <br />
-                  <span className="text-ink4">
+                  <span className="text-ink3">
                     {catalog.find((c) => c.provider === result.provider)?.models.length ?? 0} models
                     loaded
                   </span>

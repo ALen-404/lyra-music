@@ -72,14 +72,14 @@ export function Transport() {
           )}
           <div className="min-w-0">
             <p className="truncate text-[0.8125rem] leading-tight">{current.prompt}</p>
-            <p className="mt-px hidden truncate font-mono text-[0.65rem] text-ink4 sm:block">
+            <p className="mt-px hidden truncate font-mono text-[0.65rem] text-ink3 sm:block">
               seed {current.seed ?? "—"} · {current.model}
             </p>
           </div>
         </div>
 
-        <span className="tnum hidden shrink-0 font-mono text-[0.65rem] text-ink4 sm:inline">
-          {clock(time)} <span className="text-ink4/50">/</span> {clock(total)}
+        <span className="tnum hidden shrink-0 font-mono text-[0.65rem] text-ink3 sm:inline">
+          {clock(time)} <span className="text-ink3/50">/</span> {clock(total)}
         </span>
 
         <div className="flex items-center gap-1">

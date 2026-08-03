@@ -193,7 +193,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
       </Link>
 
       {line.length > 1 && (
-        <div className="mt-3 mb-4 flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] text-ink4">
+        <div className="mt-3 mb-4 flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] text-ink3">
           {line.map((n, i) =>
             i === line.length - 1 ? (
               <span key={n.id} className="text-ink2">this take</span>
@@ -333,7 +333,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
               <button
                 type="button"
                 onClick={() => { setPicking(false); setRange(null); }}
-                className="text-ink4 underline underline-offset-2 hover:text-ink2"
+                className="text-ink3 underline underline-offset-2 hover:text-ink2"
               >
                 cancel
               </button>
@@ -350,15 +350,40 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
           Stopped before it ran. The recipe is still here — roll it again when you want it.
         </p>
       ) : (
-        <div className="track mt-6">
+        <div
+          className="track mt-6"
+          role="progressbar"
+          aria-label={take.message || take.status}
+          aria-valuenow={Math.round((take.progress || 0) * 100)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
           <i style={{ transform: `scaleX(${take.progress || 0.02})` }} />
         </div>
       )}
 
-      <div className="tabs mt-7" role="tablist">
+      {/* role="tab" is a promise of arrow-key navigation and a panel to
+          control. Declaring it without either announced a widget whose
+          behaviour did not exist: NVDA said "reported, tab, 1 of 3" and the
+          right arrow did nothing. */}
+      <div
+        className="tabs mt-7" role="tablist" aria-label="What is known about this take"
+        onKeyDown={(e) => {
+          const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+          if (step === 0) return;
+          e.preventDefault();
+          const next = TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length];
+          setTab(next);
+          document.getElementById(`tab-${next}`)?.focus();
+        }}
+      >
         {TABS.map((t) => (
           <button
-            key={t} type="button" role="tab" aria-selected={tab === t}
+            key={t} id={`tab-${t}`} type="button" role="tab"
+            aria-selected={tab === t} aria-controls="take-panel"
+            // Roving: only the selected tab is in the tab order, so Tab leaves
+            // the tablist rather than walking through it.
+            tabIndex={tab === t ? 0 : -1}
             onClick={() => setTab(t)}
           >
             {t}
@@ -366,7 +391,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
         ))}
       </div>
 
-      <div className="mt-4">
+      <div className="mt-4" id="take-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} tabIndex={-1}>
         {tab === "reported" && (
           detected || reported.length > 0 ? (
             <>

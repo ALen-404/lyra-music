@@ -131,7 +131,7 @@ export default function LibraryPage() {
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <label className="relative min-w-[220px] flex-1">
-          <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink4" />
+          <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink3" />
           <input
             value={query} onChange={(e) => setQuery(e.target.value)}
             placeholder="Search prompts, seeds, models…" aria-label="Search takes"

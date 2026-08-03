@@ -157,7 +157,7 @@ export default function LineagePage() {
                     <span className={`block truncate font-mono text-[0.65rem] ${active && playing ? "text-accent" : "text-ink2"}`}>
                       {t.seed ?? t.id.slice(0, 6)}
                     </span>
-                    <span className="block truncate font-mono text-[0.5625rem] text-ink4">
+                    <span className="block truncate font-mono text-[0.5625rem] text-ink3">
                       {t.task === "generate" ? t.model : t.task}
                     </span>
                   </Link>
@@ -167,7 +167,7 @@ export default function LineagePage() {
           </div>
 
           {alone > 0 && (
-            <p className="mt-4 font-mono text-[0.65rem] text-ink4">
+            <p className="mt-4 font-mono text-[0.65rem] text-ink3">
               {alone} take{alone === 1 ? "" : "s"} with no descendants{" "}
               <Link href="/library" className="text-ink3 underline underline-offset-2 hover:text-ink2">
                 are in the library

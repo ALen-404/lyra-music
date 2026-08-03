@@ -54,7 +54,7 @@ export function Rail() {
               >
                 <Icon size={15} className={active ? "text-accent" : "text-ink3"} />
                 {label}
-                <span className="ml-auto font-mono text-[0.625rem] text-ink4">{key}</span>
+                <span className="ml-auto font-mono text-[0.625rem] text-ink3">{key}</span>
               </Link>
             </li>
           );
@@ -82,7 +82,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
       <dt className="label">{label}</dt>
       <dd className="mt-0.5 font-mono text-[0.6875rem] text-ink2">
         {value}
-        {note && <span className="ml-1.5 text-ink4">{note}</span>}
+        {note && <span className="ml-1.5 text-ink3">{note}</span>}
       </dd>
     </div>
   );
