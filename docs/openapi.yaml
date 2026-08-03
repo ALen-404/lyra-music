@@ -381,6 +381,21 @@ components:
           description: |
             Absent means unknown, which must never be rendered as zero — 0 means
             genuinely free, as a local model is.
+        tasks:
+          type: array
+          items: { $ref: '#/components/schemas/Task' }
+          description: |
+            Verbs this model can perform on existing audio. Absent means
+            generate-only, which is the honest default: a client should offer a
+            verb only where it works. `POST /api/generations` refuses a task a
+            model does not declare.
+
+    Task:
+      type: string
+      enum: [generate, extend, repaint, cover]
+      description: |
+        What a run was asked to do. Everything but `generate` acts on another
+        take's audio and requires `sourceId`; `repaint` also requires a range.
 
     Preset:
       type: object
@@ -432,6 +447,32 @@ components:
             Provider-specific knobs, passed to the input mapper untouched. This
             is where `bpm`, `key_scale` and `time_signature` reach ACE-Step.
 
+            Keys Lyra sets from the request's own fields are refused with a 400
+            rather than silently ignored: `duration`, `seed`, `model`, `task`,
+            `prompt`, `lyrics`, `repaint_start`, `repaint_end`, and the format
+            keys. They are applied last by the mapper, so accepting them here
+            would let a caller past the limits this endpoint applies.
+        projectId:
+          type: string
+          format: uuid
+          description: |
+            Reserved. The tables exist but no feature creates a project, so any
+            value a caller could supply fails a foreign key.
+        task:
+          allOf: [{ $ref: '#/components/schemas/Task' }]
+          default: generate
+        sourceId:
+          type: string
+          format: uuid
+          description: |
+            The take whose audio the task works on. Required for every task
+            except `generate`.
+        rangeStartSec:
+          type: number
+          description: Required with rangeEndSec when task is `repaint`.
+        rangeEndSec:
+          type: number
+
     Generation:
       type: object
       properties:
@@ -455,8 +496,25 @@ components:
             One actionable sentence. Derived on read, never stored, so improving
             the mapping improves takes that already failed.
         audioKey: { type: string }
-        durationSec: { type: number }
+        durationSec:
+          type: number
+          description: |
+            What the provider actually produced, which is not what was asked
+            for once a task acts on existing audio — a repaint returns only the
+            span it replaced. The requested length is in `params.durationSec`.
         attempt: { type: integer }
+        projectId: { type: string, format: uuid }
+        task: { $ref: '#/components/schemas/Task' }
+        sourceId:
+          type: string
+          format: uuid
+          description: |
+            The take this was made out of. Deliberately separate from
+            `parentId`: "made out of that" is a different relationship from
+            "rolled from that", and only the first means the source's audio was
+            an input.
+        rangeStartSec: { type: number }
+        rangeEndSec: { type: number }
         qualityRetries:
           type: integer
           description: Rolls spent because the audio failed its checks.

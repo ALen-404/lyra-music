@@ -1,6 +1,16 @@
 package httpapi
 
-import "testing"
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/ALen-404/lyra-music/apps/api/internal/store"
+)
 
 // params is the escape hatch that reaches model-specific knobs, and it is
 // applied last so it wins. That also made it the way past every limit this
@@ -35,3 +45,103 @@ func TestReservedParamsAreRefused(t *testing.T) {
 		t.Errorf("empty params returned %q", got)
 	}
 }
+
+// The export is the artifact the ownership promise rests on: "audio plus a
+// sidecar carrying the full recipe". This asserts that "full" means every field
+// POST /api/generations would need to issue the same request again — the
+// sidecar used to describe a repaint as an ordinary generation, so replaying it
+// produced a from-scratch take instead of the eight seconds it replaced, and
+// nothing named the take it was made out of.
+func TestSidecarCanReissueARepaint(t *testing.T) {
+	start, end := 12.0, 20.0
+	produced, cost := 8.0, 0.012
+	source, parent, batch := uuid.New(), uuid.New(), uuid.New()
+
+	g := &store.Generation{
+		ID:              uuid.New(),
+		Prompt:          "warm pad",
+		Lyrics:          "[verse]\nsomething",
+		Provider:        "acestep",
+		Model:           "acestep-v15-turbo",
+		Status:          store.StatusSucceeded,
+		Seed:            ptr(int64(4242)),
+		Params:          []byte(`{"durationSec":30,"bpm":92}`),
+		Meta:            []byte(`{"provider":"acestep","seedUsed":"4242"}`),
+		Task:            "repaint",
+		SourceID:        &source,
+		ParentID:        &parent,
+		BatchID:         &batch,
+		RangeStartSec:   &start,
+		RangeEndSec:     &end,
+		DurationSec:     &produced,
+		CostEstimateUSD: &cost,
+		QualityRetries:  1,
+		Favourite:       true,
+		CreatedAt:       time.Unix(0, 0).UTC(),
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	if err := writeSidecar(zw, "take.json", g); err != nil {
+		t.Fatalf("writeSidecar: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := zr.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	var out map[string]any
+	if err := json.NewDecoder(f).Decode(&out); err != nil {
+		t.Fatalf("the sidecar is not valid JSON: %v", err)
+	}
+
+	recipe, _ := out["recipe"].(map[string]any)
+	// Exactly the fields createGenerationBody needs to run this again.
+	for key, want := range map[string]any{
+		"prompt":        "warm pad",
+		"provider":      "acestep",
+		"model":         "acestep-v15-turbo",
+		"seed":          float64(4242),
+		"durationSec":   float64(30), // requested, not the 8s a repaint produced
+		"task":          "repaint",
+		"rangeStartSec": 12.0,
+		"rangeEndSec":   20.0,
+	} {
+		if got := recipe[key]; got != want {
+			t.Errorf("recipe[%q] = %v, want %v", key, got, want)
+		}
+	}
+
+	lineage, _ := out["lineage"].(map[string]any)
+	if lineage["sourceId"] != source.String() {
+		t.Errorf("the archive cannot say this file was made out of another take: %v", lineage["sourceId"])
+	}
+	if lineage["parentId"] != parent.String() {
+		t.Errorf("lineage[parentId] = %v", lineage["parentId"])
+	}
+
+	produced2, _ := out["produced"].(map[string]any)
+	if produced2["costEstimateUsd"] != 0.012 {
+		t.Errorf("what it cost was not exported: %v", produced2["costEstimateUsd"])
+	}
+	if produced2["qualityRetries"] != float64(1) {
+		t.Errorf("the rerolls were not exported: %v", produced2["qualityRetries"])
+	}
+
+	// The provider's own report survives verbatim; it is why the file exists.
+	reported, _ := out["reported"].(map[string]any)
+	if reported["seedUsed"] != "4242" {
+		t.Errorf("the provider's report did not survive: %v", reported)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

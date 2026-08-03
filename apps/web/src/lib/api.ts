@@ -63,6 +63,14 @@ export interface Generation {
   params: Record<string, unknown> & { durationSec?: number };
   /** Rolls spent because the audio failed its checks. */
   qualityRetries: number;
+  /**
+   * The catalogue price at the moment this take was queued, not now.
+   *
+   * Absent means the price was unknown then — never render it as zero. It is
+   * stored per take precisely so a later catalogue change cannot rewrite what
+   * last month cost; deriving it from the live catalogue does exactly that.
+   */
+  costEstimateUsd?: number;
   /** Starred, and therefore kept when pruning. */
   favourite: boolean;
   /** What this run was asked to do. */
@@ -146,6 +154,37 @@ export interface Detected {
   durationSec?: number;
   genres?: string;
 }
+
+/**
+ * Keys in `meta` that Lyra puts there itself, or that it renders specially.
+ * Everything else is the provider's own report and belongs on screen verbatim.
+ */
+const HOUSEKEEPING_META = new Set(["detected", "bytes", "format", "provider"]);
+
+/** What the provider said, minus what Lyra says about itself. */
+export function reportedOf(g: Generation): [string, unknown][] {
+  return Object.entries(g.meta ?? {}).filter(([k]) => !HOUSEKEEPING_META.has(k));
+}
+
+/**
+ * A meta key as a human phrase. Deliberately a small map rather than a
+ * camelCase splitter: these are the fields the product exists to show, and
+ * "Resolved Prompt" is not what any of them mean.
+ */
+export const META_LABELS: Record<string, string> = {
+  seedUsed: "seed it actually used",
+  resolvedPrompt: "prompt it actually used",
+  ditModel: "diffusion model",
+  lmModel: "language model",
+  predictionId: "prediction",
+  modelSlug: "model",
+  modelVersion: "version",
+  requestedSeed: "seed we asked for",
+  predictTimeSec: "compute time",
+  sourceUrl: "downloaded from",
+  unusedOutputs: "other outputs it returned",
+  measured: "what Lyra measured",
+};
 
 export function detectedOf(g: Generation): Detected | null {
   const d = g.meta?.detected;

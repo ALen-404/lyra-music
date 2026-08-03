@@ -8,6 +8,8 @@ import {
   detectedOf,
   detectedToParams,
   exportTakes,
+  META_LABELS,
+  reportedOf,
   modelSupports,
   TASK_HINTS,
   TASK_LABELS,
@@ -20,6 +22,18 @@ import { useToast } from "@/components/shell/Toasts";
 import { Sig } from "@/components/Sig";
 import { Waveform } from "@/components/Waveform";
 import { TakeRow } from "@/components/TakeRow";
+
+/** A meta value as one line. Nested objects get their own key list. */
+function renderMeta(v: unknown): React.ReactNode {
+  if (v === null || v === undefined) return "—";
+  if (Array.isArray(v)) return v.map(String).join(", ");
+  if (typeof v === "object") {
+    return Object.entries(v as Record<string, unknown>)
+      .map(([k, inner]) => `${k} ${String(inner)}`)
+      .join(" · ");
+  }
+  return String(v);
+}
 
 function clock(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -80,6 +94,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
 
   const model = modelOf(take);
   const detected = detectedOf(take);
+  const reported = reportedOf(take);
   const kids = childrenOf(take.id);
   const run = take.batchId ? runById(take.batchId) : undefined;
   const siblings = (run?.takes ?? []).filter((t) => t.id !== take.id);
@@ -293,41 +308,69 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
 
       <div className="mt-4">
         {tab === "reported" && (
-          detected ? (
+          detected || reported.length > 0 ? (
             <>
-              <dl className="kv">
-                {detected.bpm !== undefined && (<><dt>tempo</dt><dd className="pick">{detected.bpm} BPM</dd></>)}
-                {detected.keyScale && (<><dt>key</dt><dd className="pick">{detected.keyScale}</dd></>)}
-                {detected.timeSignature && (<><dt>time</dt><dd className="pick">{detected.timeSignature}</dd></>)}
-                {detected.genres && (<><dt>genres</dt><dd className="pick">{detected.genres}</dd></>)}
-                {detected.durationSec !== undefined && (<><dt>length</dt><dd className="pick">{detected.durationSec}s</dd></>)}
-              </dl>
-              <p className="mt-3 max-w-prose text-[0.78125rem] leading-relaxed text-ink3">
-                The model reported these. Nothing here was requested — which is
-                what makes them worth keeping: they are the only description of
-                what actually came out.
-              </p>
-              <button
-                type="button" className="btn btn-sm mt-3"
-                onClick={() =>
-                  void derive(
-                    {
-                      prompt: take.prompt, lyrics: take.lyrics, provider: take.provider,
-                      model: take.model, durationSec: requested ?? 15, parentId: take.id, count: 1,
-                      params: { ...take.params, ...detectedToParams(detected) },
-                    },
-                    "Queued with the reported tempo and key.",
-                  )
-                }
-              >
-                Ask for these next time
-              </button>
+              {detected && (
+                <>
+                  <dl className="kv">
+                    {detected.bpm !== undefined && (<><dt>tempo</dt><dd className="pick">{detected.bpm} BPM</dd></>)}
+                    {detected.keyScale && (<><dt>key</dt><dd className="pick">{detected.keyScale}</dd></>)}
+                    {detected.timeSignature && (<><dt>time</dt><dd className="pick">{detected.timeSignature}</dd></>)}
+                    {detected.genres && (<><dt>genres</dt><dd className="pick">{detected.genres}</dd></>)}
+                    {detected.durationSec !== undefined && (<><dt>length</dt><dd className="pick">{detected.durationSec}s</dd></>)}
+                  </dl>
+                  <p className="mt-3 max-w-prose text-[0.78125rem] leading-relaxed text-ink3">
+                    The model detected these. Nothing here was requested — which is
+                    what makes them worth keeping: they are the only description of
+                    what actually came out.
+                  </p>
+                  <button
+                    type="button" className="btn btn-sm mt-3"
+                    onClick={() =>
+                      void derive(
+                        {
+                          prompt: take.prompt, lyrics: take.lyrics, provider: take.provider,
+                          model: take.model, durationSec: requested ?? 15, parentId: take.id, count: 1,
+                          params: { ...take.params, ...detectedToParams(detected) },
+                        },
+                        "Queued with the reported tempo and key.",
+                      )
+                    }
+                  >
+                    Ask for these next time
+                  </button>
+                </>
+              )}
+
+              {/* Everything else the provider sent back. This used to be
+                  dropped entirely — a Replicate take carries a prediction id, a
+                  model version and a compute time, and the page said "this
+                  provider reported nothing about the run". */}
+              {reported.length > 0 && (
+                <dl className={`kv ${detected ? "mt-6" : ""}`}>
+                  {reported.map(([k, v]) => (
+                    <div key={k} className="contents">
+                      <dt>{META_LABELS[k] ?? k}</dt>
+                      <dd className="pick">{renderMeta(v)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+
+              <details className="mt-5">
+                <summary className="label cursor-pointer list-none hover:text-ink2">
+                  everything, verbatim
+                </summary>
+                <pre className="pick mt-2 overflow-x-auto rounded-3 bg-s1 p-3 font-mono text-[0.6875rem] leading-relaxed text-ink2">
+                  {JSON.stringify(take.meta, null, 2)}
+                </pre>
+              </details>
             </>
           ) : (
             <p className="max-w-prose text-[0.8125rem] leading-relaxed text-ink3">
               This provider reported nothing about the run — only the file. ACE-Step
-              reports tempo, key and its own rewritten prompt on every call; most
-              hosted wrappers report none of it.
+              reports the seed it used, the prompt its planner rewrote, and the tempo
+              and key it detected, on every call; most hosted wrappers report none of it.
             </p>
           )
         )}
