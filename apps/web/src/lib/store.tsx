@@ -11,12 +11,16 @@ import {
 } from "react";
 import {
   createGeneration,
+  deleteTakes,
   getCatalog,
   getLibrary,
   getPresets,
+  getBatch,
+  getGeneration,
   getUsage,
   isTerminal,
   listGenerations,
+  PAGE_SIZE,
   pruneUnfavourited,
   setFavourite as apiFavourite,
   streamGeneration,
@@ -51,11 +55,25 @@ interface Store {
 
   takeById: (id: string) => Generation | undefined;
   runById: (id: string) => Run | undefined;
+  /** True while more history exists past what has been loaded. */
+  hasMore: boolean;
+  loadingMore: boolean;
+  loadMore: () => void;
+  /**
+   * Fetches one take that is not in the loaded window and adds it, so a link
+   * to something older than the current page resolves instead of reading as
+   * deleted. Resolves to undefined when the take genuinely does not exist.
+   */
+  fetchTake: (id: string) => Promise<Generation | undefined>;
+  /** The same, for a run, whose id is its batch id rather than any take's. */
+  fetchRun: (batchId: string) => Promise<boolean>;
   modelOf: (g: Pick<Generation, "provider" | "model">) => Model | null;
   childrenOf: (id: string) => Generation[];
 
   queue: (input: CreateGenerationInput) => Promise<Generation[]>;
   toggleFavourite: (id: string) => Promise<void>;
+  /** Deletes one take and its audio. Irreversible; callers confirm. */
+  remove: (id: string) => Promise<void>;
   prune: () => Promise<void>;
   reload: () => void;
   unlock: () => void;
@@ -124,6 +142,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [library, setLibrary] = useState<Library | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,7 +151,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const [c, t, p, u, l] = await Promise.all([
           getCatalog(),
-          listGenerations(200),
+          listGenerations(PAGE_SIZE),
           getPresets(),
           getUsage(),
           getLibrary(),
@@ -139,6 +159,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
         setCatalog(c);
         setTakes(t);
+        setHasMore(t.length === PAGE_SIZE);
         setPresets(p);
         setUsage(u);
         setLibrary(l);
@@ -181,8 +202,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (isTerminal(e.status)) {
             live.delete(e.id);
             // The row now needs fields the progress frame does not carry —
-            // seed, meta, the provider's own report — so re-read the take.
-            void listGenerations(200).then(setTakes).catch(() => {});
+            // seed, meta, the provider's own report — so re-read the take
+            // itself rather than the whole list, which would throw away any
+            // older pages that have been loaded.
+            void getGeneration(e.id)
+              .then((fresh) =>
+                setTakes((prev) => prev.map((t) => (t.id === fresh.id ? fresh : t))),
+              )
+              .catch(() => {});
             void getLibrary().then(setLibrary).catch(() => {});
           }
         }),
@@ -196,6 +223,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       for (const close of live.values()) close();
       live.clear();
     };
+  }, []);
+
+  const loadMore = useCallback(() => {
+    setLoadingMore(true);
+    setTakes((current) => {
+      const oldest = current[current.length - 1];
+      void listGenerations(PAGE_SIZE, oldest)
+        .then((older) => {
+          setHasMore(older.length === PAGE_SIZE);
+          setTakes((prev) => {
+            // Merged by id: a take can arrive twice if one landed between the
+            // request and the response.
+            const seen = new Set(prev.map((t) => t.id));
+            return [...prev, ...older.filter((t) => !seen.has(t.id))];
+          });
+        })
+        .catch(() => setHasMore(false))
+        .finally(() => setLoadingMore(false));
+      return current;
+    });
+  }, []);
+
+  const fetchTake = useCallback(async (id: string) => {
+    try {
+      const take = await getGeneration(id);
+      setTakes((prev) =>
+        prev.some((t) => t.id === take.id)
+          ? prev
+          : // Kept in created order so runs and lineage still group correctly.
+            [...prev, take].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      );
+      return take;
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  const fetchRun = useCallback(async (batchId: string) => {
+    try {
+      const batch = await getBatch(batchId);
+      if (batch.length === 0) return false;
+      setTakes((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        const fresh = batch.filter((t) => !seen.has(t.id));
+        if (fresh.length === 0) return prev;
+        return [...prev, ...fresh].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }, []);
 
   // Counters move the moment something is queued, not when it finishes — the
@@ -233,10 +311,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const remove = useCallback(async (id: string) => {
+    await deleteTakes([id]);
+    setTakes((prev) => prev.filter((t) => t.id !== id));
+    void getLibrary().then(setLibrary).catch(() => {});
+  }, []);
+
   const prune = useCallback(async () => {
     await pruneUnfavourited();
-    const [t, l] = await Promise.all([listGenerations(200), getLibrary()]);
+    const [t, l] = await Promise.all([listGenerations(PAGE_SIZE), getLibrary()]);
     setTakes(t);
+    setHasMore(t.length === PAGE_SIZE);
     setLibrary(l);
   }, []);
 
@@ -246,6 +331,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const runById = new Map(runs.map((r) => [r.id, r]));
     return {
       loading, locked, error, catalog, takes, runs, presets, usage, library,
+      hasMore, loadingMore, loadMore, fetchTake, fetchRun,
       takeById: (id) => byId.get(id),
       runById: (id) => runById.get(id),
       modelOf: (g) => {
@@ -255,11 +341,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       childrenOf: (id) => takes.filter((t) => t.parentId === id || t.sourceId === id),
       queue,
       toggleFavourite,
+      remove,
       prune,
       reload: () => setNonce((n) => n + 1),
       unlock: () => { setLocked(false); setLoading(true); setNonce((n) => n + 1); },
     };
-  }, [loading, locked, error, catalog, takes, presets, usage, library, queue, toggleFavourite, prune]);
+  }, [loading, locked, error, catalog, takes, presets, usage, library,
+    hasMore, loadingMore, loadMore, fetchTake, fetchRun, queue, toggleFavourite, remove, prune]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

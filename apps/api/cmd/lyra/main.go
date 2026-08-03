@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -246,15 +247,48 @@ func cmdList(args []string) error {
 	limit := fs.Int("n", 20, "how many")
 	fs.Parse(args)
 
-	resp, err := do(http.MethodGet, fmt.Sprintf("/api/generations?limit=%d", *limit), nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
+	// Paged here rather than asked for in one request, because the API caps a
+	// page and `lyra list -n 500` silently returning fewer is a lie that looks
+	// like an answer — and this command exists to be piped into export.
+	var all []json.RawMessage
+	var cursor string
+	for len(all) < *limit {
+		want := *limit - len(all)
+		if want > 200 {
+			want = 200
+		}
 
-	// Passed through verbatim so the output composes with jq.
-	_, err = io.Copy(os.Stdout, resp.Body)
-	return err
+		resp, err := do(http.MethodGet,
+			fmt.Sprintf("/api/generations?limit=%d%s", want, cursor), nil)
+		if err != nil {
+			return err
+		}
+		var page []json.RawMessage
+		err = json.NewDecoder(resp.Body).Decode(&page)
+		resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		all = append(all, page...)
+		if len(page) < want {
+			break // the archive ran out before the request did
+		}
+
+		var last struct {
+			ID        string `json:"id"`
+			CreatedAt string `json:"createdAt"`
+		}
+		if err := json.Unmarshal(page[len(page)-1], &last); err != nil {
+			return err
+		}
+		cursor = fmt.Sprintf("&before=%s&beforeId=%s",
+			url.QueryEscape(last.CreatedAt), url.QueryEscape(last.ID))
+	}
+
+	// One array, so the output still composes with jq.
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(all)
 }
 
 func cmdExport(args []string) error {

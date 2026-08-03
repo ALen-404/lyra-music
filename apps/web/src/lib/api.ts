@@ -328,8 +328,44 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const getCatalog = () => request<CatalogEntry[]>("/api/providers");
 
-export const listGenerations = (limit = 30) =>
-  request<Generation[]>(`/api/generations?limit=${limit}`);
+export const PAGE_SIZE = 200;
+
+/**
+ * Takes, newest first. `before` pages backwards: pass the oldest take you
+ * already have and you get the ones before it.
+ *
+ * The cursor is a timestamp *and* an id because a batch is inserted in one
+ * transaction and its rows share a timestamp to the microsecond — ordering on
+ * time alone drops or repeats takes at a page boundary.
+ */
+export const listGenerations = (limit = PAGE_SIZE, before?: Generation) =>
+  request<Generation[]>(
+    `/api/generations?limit=${limit}` +
+      (before
+        ? `&before=${encodeURIComponent(before.createdAt)}&beforeId=${before.id}`
+        : ""),
+  );
+
+/**
+ * One take by id, for a link to something outside the loaded window.
+ *
+ * Every take and every run has a URL and the app hands them out — pressing
+ * Generate routes to /runs/<id> specifically because "it has a URL you can send
+ * someone". Without this, every one of those links rotted as soon as 200 newer
+ * takes existed, and rendered the same "not in this library" as a deleted one.
+ */
+export const getGeneration = (id: string) =>
+  request<Generation>(`/api/generations/${id}`);
+
+/**
+ * Every take queued together, by the batch id a run's URL uses.
+ *
+ * A run of one still has a batch id, so its URL is not any take's id — fetching
+ * by take id cannot resolve a run outside the loaded window, which is what this
+ * is for.
+ */
+export const getBatch = (batchId: string) =>
+  request<Generation[]>(`/api/generations?batchId=${encodeURIComponent(batchId)}`);
 
 export interface CreateGenerationInput {
   prompt: string;

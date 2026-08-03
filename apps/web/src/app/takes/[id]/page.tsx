@@ -1,8 +1,9 @@
 "use client";
 
-import { use, useMemo, useState } from "react";
+import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Copy, Download, RotateCw, Star } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Check, Copy, Download, RotateCw, Star, Trash2 } from "lucide-react";
 import {
   audioUrl,
   detectedOf,
@@ -54,9 +55,11 @@ type Tab = (typeof TABS)[number];
  */
 export default function TakePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { takeById, modelOf, childrenOf, runById, queue, toggleFavourite, loading } = useStore();
+  const { takeById, modelOf, childrenOf, runById, queue, toggleFavourite, remove, loading, fetchTake } =
+    useStore();
   const { play, current, playing, time, seek } = usePlayer();
   const toast = useToast();
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>("reported");
   const [copied, setCopied] = useState(false);
   // The stretch a repaint will replace. Null means the verb is armed but the
@@ -66,6 +69,19 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
   const [picking, setPicking] = useState(false);
 
   const take = takeById(id);
+
+  // The loaded window is the newest page, and every take has a URL this app
+  // hands out. Without this, a bookmark or a link to anything older than that
+  // window rendered the same "not in this library" as a deleted take.
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (take || loading) return;
+    let cancelled = false;
+    void fetchTake(id).then((got) => {
+      if (!cancelled && !got) setMissing(true);
+    });
+    return () => { cancelled = true; };
+  }, [id, take, loading, fetchTake]);
 
   // Root first, this take last. Walks parentId, which is set whenever a take
   // was rolled from another, and sourceId when it was made out of one.
@@ -86,7 +102,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
     return (
       <div className="pane">
         <p className="text-[0.8125rem] text-ink3">
-          {loading ? "Loading…" : "That take is not in this library."}
+          {missing ? "That take is not in this library." : "Loading…"}
         </p>
       </div>
     );
@@ -253,6 +269,32 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
               }
             >
               Export with recipe
+            </button>
+            {/* The only delete this product offered was "everything unstarred",
+                which is the right *bulk* delete and not an argument against
+                removing one thing. */}
+            <button
+              type="button" className="btn btn-sm text-ink3 hover:text-bad"
+              onClick={() => {
+                const kids = childrenOf(take.id).length;
+                const ok = window.confirm(
+                  `Delete this take and its audio? This cannot be undone.` +
+                    (kids > 0
+                      ? `\n\n${kids} take${kids > 1 ? "s were" : " was"} made from it; ` +
+                        `${kids > 1 ? "they" : "it"} will stay, but will no longer be able to name where ` +
+                        `${kids > 1 ? "they" : "it"} came from.`
+                      : ""),
+                );
+                if (!ok) return;
+                void remove(take.id)
+                  .then(() => {
+                    toast.ok("Deleted.");
+                    router.push(run ? `/runs/${run.id}` : "/library");
+                  })
+                  .catch((err) => toast.bad(err instanceof Error ? err.message : "delete failed"));
+              }}
+            >
+              <Trash2 size={13} /> Delete
             </button>
           </div>
         </div>

@@ -338,8 +338,51 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listGenerations(w http.ResponseWriter, r *http.Request) {
+	// One run, by the id its URL uses. Paging does not apply: a batch is at
+	// most eight takes and they are only meaningful together.
+	if raw := r.URL.Query().Get("batchId"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "batchId must be a uuid")
+			return
+		}
+		gs, err := a.Store.ListBatch(r.Context(), id)
+		if err != nil {
+			a.Log.Error("list batch", "err", err)
+			writeErr(w, http.StatusInternalServerError, "could not list generations")
+			return
+		}
+		for _, g := range gs {
+			withHint(g)
+		}
+		writeJSON(w, http.StatusOK, gs)
+		return
+	}
+
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	gs, err := a.Store.ListGenerations(r.Context(), limit)
+
+	// The cursor is the previous page's oldest take: its timestamp and its id,
+	// because a batch inserted in one transaction shares a timestamp and an
+	// ordering on time alone would drop or repeat takes at the boundary.
+	var before *time.Time
+	var beforeID *uuid.UUID
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "before must be an RFC 3339 timestamp")
+			return
+		}
+		before = &t
+
+		id, err := uuid.Parse(r.URL.Query().Get("beforeId"))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "before requires beforeId, the id of the take it names")
+			return
+		}
+		beforeID = &id
+	}
+
+	gs, err := a.Store.ListGenerations(r.Context(), limit, before, beforeID)
 	if err != nil {
 		a.Log.Error("list generations", "err", err)
 		writeErr(w, http.StatusInternalServerError, "could not list generations")
