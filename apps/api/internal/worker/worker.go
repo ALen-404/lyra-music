@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ALen-404/lyra-music/apps/api/internal/audio"
 	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
 	"github.com/ALen-404/lyra-music/apps/api/internal/storage"
@@ -49,8 +51,26 @@ const (
 	maxQualityRetries = 1
 )
 
+// Jobs is the slice of the store this package uses.
+//
+// Named as an interface rather than taking *store.Store so the worker's own
+// logic — the audio assertions, the one reroll, the lease heartbeat — can be
+// tested without a database. That path was at zero coverage while being the
+// safety net that stops a silent take being recorded as a success, and the mock
+// has shipped an Extra["mockFailure"] hook for exercising it that nothing used.
+type Jobs interface {
+	ClaimGeneration(ctx context.Context) (*store.Generation, error)
+	GetGeneration(ctx context.Context, id uuid.UUID) (*store.Generation, error)
+	Heartbeat(ctx context.Context, id uuid.UUID) (bool, error)
+	SetProgress(ctx context.Context, id uuid.UUID, pct float64, msg string) error
+	SucceedGeneration(ctx context.Context, id uuid.UUID, audioKey string, durationSec float64, meta map[string]any) error
+	FailGeneration(ctx context.Context, id uuid.UUID, cause error, retry bool, maxAttempts int) error
+	RequeueForQuality(ctx context.Context, id uuid.UUID, reason string, maxQualityRetries int) (bool, error)
+	ReapStale(ctx context.Context, lease time.Duration, maxAttempts int) (int64, error)
+}
+
 type Worker struct {
-	Store       *store.Store
+	Store       Jobs
 	Storage     storage.Backend
 	Registry    *provider.Registry
 	Log         *slog.Logger

@@ -73,9 +73,17 @@ func (h *Hub) Subscribe(id string) (<-chan Event, func()) {
 	}
 }
 
-// Publish delivers an event to every subscriber of that generation. A
-// subscriber whose buffer is full is skipped rather than blocking the listener;
-// the client still converges because the SSE handler re-reads the row on close.
+// Publish delivers an event to every subscriber of that generation.
+//
+// A subscriber whose buffer is full is skipped rather than blocking the
+// listener: one browser on a bad connection must not stop every other tab from
+// seeing progress, and there is only one listener for the whole process.
+//
+// Dropping is safe because it is not the only path. The browser polls anything
+// unfinished on its own, so a client that misses even the terminal frame
+// converges within seconds — which is what makes skipping a legitimate choice
+// rather than a silent hole. This comment used to claim the SSE handler
+// re-read the row on close; it does not, and for a while nothing did.
 func (h *Hub) Publish(e Event) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

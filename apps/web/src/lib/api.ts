@@ -413,61 +413,6 @@ export const createGeneration = (input: CreateGenerationInput) =>
     body: JSON.stringify(input),
   });
 
-/** The recipe that produced a take: everything needed to run it again. */
-export interface Recipe {
-  prompt: string;
-  lyrics: string;
-  provider: string;
-  model: string;
-  durationSec: number;
-  seed?: number;
-}
-
-export function recipeOf(g: Generation): Recipe {
-  return {
-    prompt: g.prompt,
-    lyrics: g.lyrics,
-    provider: g.provider,
-    model: g.model,
-    // The requested length lives in params; the stored durationSec is what the
-    // provider actually produced, which can differ.
-    durationSec:
-      typeof g.params?.durationSec === "number"
-        ? g.params.durationSec
-        : (g.durationSec ?? 15),
-    seed: g.seed,
-  };
-}
-
-/**
- * Takes that were requested together, newest batch first. Takes with no batch
- * (anything generated before batching existed) stand alone.
- */
-export interface Batch {
-  key: string;
-  takes: Generation[];
-}
-
-export function groupIntoBatches(gens: Generation[]): Batch[] {
-  const order: string[] = [];
-  const byKey = new Map<string, Generation[]>();
-
-  for (const g of gens) {
-    const key = g.batchId ?? `solo:${g.id}`;
-    if (!byKey.has(key)) {
-      byKey.set(key, []);
-      order.push(key);
-    }
-    byKey.get(key)!.push(g);
-  }
-
-  return order.map((key) => ({
-    key,
-    // Oldest first inside a batch, so take numbering is stable as they finish.
-    takes: byKey.get(key)!.slice().reverse(),
-  }));
-}
-
 export const audioUrl = (id: string) => `${API_URL}/api/generations/${id}/audio`;
 
 export interface SessionState {
