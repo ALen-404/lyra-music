@@ -1,0 +1,275 @@
+"use client";
+
+import { use, useEffect, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, Check, Copy, RotateCw } from "lucide-react";
+import { detectedOf, isTerminal, type Generation } from "@/lib/api";
+import { usePlayer } from "@/lib/player";
+import { useStore } from "@/lib/store";
+import { Sig, SigPlay } from "@/components/Sig";
+import { Bars } from "@/components/Bars";
+
+/**
+ * One press of Generate, and everything the model reported about it.
+ *
+ * This screen is the product's argument. Every other tool shows you the audio
+ * and throws the run away; here the recipe sits beside the takes, marked where
+ * it was a default nobody chose and where the provider rewrote what you asked
+ * for.
+ */
+export default function RunPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const { runById, modelOf, queue, loading } = useStore();
+  const { setQueue } = usePlayer();
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const run = runById(id);
+  const takes = run?.takes ?? [];
+
+  useEffect(() => {
+    setQueue(takes);
+  }, [takes, setQueue]);
+
+  if (!run) {
+    return (
+      <div className="pane">
+        <p className="text-[0.8125rem] text-ink3">
+          {loading ? "Loading…" : "That run is not in this library."}
+        </p>
+      </div>
+    );
+  }
+
+  const model = modelOf(run.takes[0]);
+  const done = takes.filter((t) => t.status === "succeeded").length;
+  const failed = takes.filter((t) => t.status === "failed").length;
+  const inflight = takes.some((t) => !isTerminal(t.status));
+  const first = takes[0];
+  const requested =
+    typeof first.params?.durationSec === "number" ? first.params.durationSec : first.durationSec;
+
+  /** Re-run this recipe. Same seeds reproduces; new seeds explores. */
+  async function again(sameSeeds: boolean) {
+    setBusy(true);
+    try {
+      for (const t of sameSeeds ? takes : takes.slice(0, 1)) {
+        await queue({
+          prompt: t.prompt,
+          lyrics: t.lyrics,
+          provider: t.provider,
+          model: t.model,
+          durationSec: typeof t.params?.durationSec === "number" ? t.params.durationSec : (t.durationSec ?? 15),
+          seed: sameSeeds ? t.seed : undefined,
+          parentId: t.id,
+          count: sameSeeds ? 1 : takes.length,
+          params: t.params,
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function copyJson() {
+    void navigator.clipboard
+      .writeText(JSON.stringify({ run: run!.id, takes: takes.map(recipeJson) }, null, 2))
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1600);
+      });
+  }
+
+  return (
+    <div className="pane max-w-none">
+      <div className="flex flex-wrap items-start justify-between gap-5">
+        <div>
+          <Link href="/" className="btn btn-ghost mb-1.5"><ArrowLeft size={14} /> Create</Link>
+          <h1 className="title" tabIndex={-1}>Run</h1>
+          <p className="sub">
+            {inflight
+              ? `${done} of ${takes.length} landed`
+              : `${done} of ${takes.length} succeeded${failed ? ` — ${failed} seed${failed > 1 ? "s" : ""} failed` : ""}`}
+            {" · "}
+            {model?.costPerRunUsd
+              ? `$${(model.costPerRunUsd * takes.length).toFixed(3)}`
+              : model?.costPerRunUsd === 0
+                ? "free"
+                : "cost unknown"}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(true)}>
+            <RotateCw size={13} /> Run again, same seeds
+          </button>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(false)}>
+            Run again, new seeds
+          </button>
+          <button type="button" className="btn btn-sm" onClick={copyJson}>
+            {copied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
+            {copied ? "Copied" : "Copy as JSON"}
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-[22px] grid gap-[26px] lg:grid-cols-[340px_1fr]">
+        <div className="panel self-start">
+          <span className="label">what actually ran</span>
+          <dl className="kv mt-3">
+            <dt>prompt</dt>
+            <dd className="pick">{run.prompt}</dd>
+            {rewritten(first) && (
+              <>
+                <dt>rewritten</dt>
+                <dd className="pick !text-ink">{rewritten(first)}</dd>
+              </>
+            )}
+            <dt>provider</dt><dd>{run.provider}</dd>
+            <dt>model</dt><dd>{run.model}</dd>
+            <dt>seeds</dt>
+            <dd className="pick">{takes.map((t) => t.seed ?? "—").join(", ")}</dd>
+            <dt>length</dt><dd>{requested}s requested</dd>
+            {Object.entries(first.params ?? {})
+              .filter(([k]) => k !== "durationSec")
+              .map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt>{k}</dt>
+                  <dd className="pick">{String(v)}</dd>
+                </div>
+              ))}
+            {first.lyrics && (
+              <>
+                <dt>words</dt>
+                <dd className="pick whitespace-pre-wrap">{first.lyrics}</dd>
+              </>
+            )}
+          </dl>
+        </div>
+
+        <div className="stagger grid content-start gap-3 sm:grid-cols-2">
+          {takes.map((t, i) => (
+            <Slot key={t.id} take={t} index={i} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** What the provider says it actually sent the model, when it says anything. */
+function rewritten(t: Generation): string | null {
+  const v = t.meta?.rewrittenPrompt ?? t.meta?.prompt;
+  return typeof v === "string" && v && v !== t.prompt ? v : null;
+}
+
+function recipeJson(t: Generation) {
+  return {
+    id: t.id,
+    prompt: t.prompt,
+    lyrics: t.lyrics || undefined,
+    provider: t.provider,
+    model: t.model,
+    seed: t.seed,
+    durationSec: typeof t.params?.durationSec === "number" ? t.params.durationSec : t.durationSec,
+    params: t.params,
+    status: t.status,
+    meta: t.meta,
+  };
+}
+
+/**
+ * One take's cell in the run.
+ *
+ * Three shapes, because there are three things that can be true, and a spinner
+ * for all of them would tell you the least useful one.
+ */
+function Slot({ take, index }: { take: Generation; index: number }) {
+  const { play, current, playing } = usePlayer();
+  const { queue } = useStore();
+  const detected = detectedOf(take);
+  const active = current?.id === take.id;
+
+  if (take.status === "failed") {
+    return (
+      <div className="rounded-4 border border-[var(--hairline)] bg-s1 p-3" style={{ ["--i" as string]: index }}>
+        <div className="fail">
+          <p className="text-[0.78125rem] text-ink2">
+            {take.errorHint ?? "This seed did not produce usable audio."}
+          </p>
+          <code className="pick">{take.error}</code>
+        </div>
+        {take.seed !== undefined && (
+          <button
+            type="button"
+            className="btn btn-sm mt-2.5"
+            onClick={() =>
+              void queue({
+                prompt: take.prompt, lyrics: take.lyrics, provider: take.provider,
+                model: take.model, seed: take.seed,
+                durationSec: typeof take.params?.durationSec === "number" ? take.params.durationSec : (take.durationSec ?? 15),
+                parentId: take.id, count: 1, params: take.params,
+              })
+            }
+          >
+            Try this seed again
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (take.status !== "succeeded") {
+    return (
+      <div
+        className="shimmer relative min-h-[126px] overflow-hidden rounded-4 border border-[var(--hairline)] bg-s1 p-3"
+        style={{ ["--i" as string]: index }}
+      >
+        <div className="flex items-center gap-3">
+          <Sig seed={take.seed} size={48} className="opacity-25 grayscale-[0.7] transition-[opacity,filter] duration-[var(--m-4)] ease-[var(--ease-out)]" />
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-[0.6875rem] text-ink4">seed {take.seed ?? "—"}</p>
+            <p className="mt-1 font-mono text-[0.71875rem] text-ink2">
+              {take.message || take.status}
+            </p>
+            <div className="track mt-2">
+              <i style={{ transform: `scaleX(${take.progress || 0.02})` }} />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-on={active}
+      className="relative min-h-[126px] rounded-4 border border-[var(--hairline)] bg-s1 p-3 data-[on=true]:border-accent"
+      style={{ ["--i" as string]: index }}
+    >
+      <div className="flex items-center gap-3">
+        <SigPlay
+          seed={take.seed} size={48} active={active} playing={active && playing}
+          onClick={() => play(take)} label={`Play take ${index + 1}`}
+        />
+        <div className="min-w-0 flex-1">
+          <Link
+            href={`/takes/${take.id}`}
+            className="font-mono text-[0.6875rem] text-ink4 before:absolute before:inset-0 before:content-[''] hover:text-ink2"
+          >
+            take {index + 1} · seed {take.seed ?? "—"}
+          </Link>
+          <Bars seed={take.seed} count={40} height={26} className="mt-1.5" />
+        </div>
+      </div>
+      {detected && (
+        <p className="mt-2.5 font-mono text-[0.65rem] text-ink4">
+          reported{" "}
+          {[detected.bpm && `${detected.bpm} BPM`, detected.keyScale, detected.timeSignature]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
+    </div>
+  );
+}

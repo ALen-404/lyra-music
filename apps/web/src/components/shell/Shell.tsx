@@ -1,85 +1,88 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
-import type { Library as LibraryStats, Usage } from "@/lib/api";
-import { Sidebar, type View } from "./Sidebar";
+import { useStore } from "@/lib/store";
+import { PasswordGate } from "@/components/PasswordGate";
+import { Palette, Shortcuts } from "./Palette";
+import { Rail } from "./Rail";
 import { Transport } from "./Transport";
 
+/** True when a keystroke belongs to whatever the user is typing into. */
+function typing(e: KeyboardEvent): boolean {
+  const el = e.target as HTMLElement | null;
+  return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+}
+
 /**
- * The application shell: navigation that never moves, a content area that
- * changes, and a transport fixed to the foot.
+ * Chrome that never moves, content that changes inside it, a transport docked
+ * at the foot.
  *
- * Views are state rather than routes on purpose. Both of them read the same
- * list of takes, and keeping the tree mounted is what lets audio keep playing
- * while you move between them — which is the entire point of having a
- * transport at all.
+ * This lives in the root layout, so client-side navigation between routes
+ * never remounts it — which is what lets audio keep playing while you move
+ * around, and is the whole reason the transport is worth having.
  */
-export function Shell({
-  view,
-  onView,
-  usage,
-  library,
-  provider,
-  children,
-}: {
-  view: View;
-  onView: (v: View) => void;
-  usage: Usage | null;
-  library: LibraryStats | null;
-  provider: string | null;
-  children: React.ReactNode;
-}) {
+export function Shell({ children }: { children: React.ReactNode }) {
+  const { locked, unlock } = useStore();
+  const router = useRouter();
   const [navOpen, setNavOpen] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const [sheet, setSheet] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((v) => !v);
+        return;
+      }
+      // An unmodified letter is only a shortcut when it is not a character
+      // someone is trying to type.
+      if (e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+      if (e.key === "?") { e.preventDefault(); setSheet((v) => !v); return; }
+      const to = { c: "/", l: "/library", n: "/lineage" }[e.key.toLowerCase()];
+      if (to) { e.preventDefault(); router.push(to); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [router]);
+
+  if (locked) return <PasswordGate onUnlocked={unlock} />;
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1">
-        {/* Permanent rail from md up. Below that it slides over the content,
-            because a 208px rail on a phone leaves nothing for the content. */}
-        <aside className="hidden w-52 shrink-0 md:block">
-          <Sidebar view={view} onView={onView} usage={usage} library={library} provider={provider} />
+        <aside className="hidden w-[212px] shrink-0 md:block">
+          <Rail />
         </aside>
 
         {navOpen && (
           <div className="fixed inset-0 z-40 md:hidden">
-            <button
-              type="button"
-              aria-label="Close navigation"
-              onClick={() => setNavOpen(false)}
-              className="absolute inset-0 bg-ink-950/70"
-            />
-            <div className="absolute inset-y-0 left-0 w-60 shadow-2xl">
-              <Sidebar
-                view={view}
-                onView={(v) => {
-                  onView(v);
-                  setNavOpen(false);
-                }}
-                usage={usage}
-                library={library}
-                provider={provider}
-              />
+            <button type="button" aria-label="Close navigation"
+                    onClick={() => setNavOpen(false)}
+                    className="absolute inset-0 bg-s0/70" />
+            <div className="absolute inset-y-0 left-0 w-60" onClick={() => setNavOpen(false)}>
+              <Rail />
             </div>
           </div>
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto">
+        <main data-scroll-region className="min-w-0 flex-1 overflow-y-auto">
           <button
-            type="button"
-            onClick={() => setNavOpen((v) => !v)}
+            type="button" onClick={() => setNavOpen((v) => !v)}
             aria-label={navOpen ? "Close navigation" : "Open navigation"}
-            className="sticky top-0 z-30 flex items-center gap-2 border-b border-ink-800 bg-ink-950/90 px-5 py-3 text-[0.8125rem] text-ink-300 backdrop-blur md:hidden"
+            className="sticky top-0 z-30 flex w-full items-center gap-2 border-b border-[var(--hairline)] bg-s0/90 px-5 py-3 text-[0.8125rem] text-ink2 backdrop-blur md:hidden"
           >
-            {navOpen ? <X size={16} /> : <Menu size={16} />}
-            Lyra
+            {navOpen ? <X size={16} /> : <Menu size={16} />} Lyra
           </button>
-
           {children}
         </main>
       </div>
 
       <Transport />
+      <Palette open={palette} onClose={() => setPalette(false)} />
+      <Shortcuts open={sheet} onClose={() => setSheet(false)} />
     </div>
   );
 }

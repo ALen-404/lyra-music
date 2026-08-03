@@ -1,145 +1,55 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import {
-  createGeneration,
-  estimateLyricsSeconds,
-  getCatalog,
-  getPresets,
-  getLibrary,
-  getUsage,
-  groupIntoBatches,
-  exportTakes,
-  formatBytes,
-  pruneUnfavourited,
-  listGenerations,
-  UnauthorizedError,
-  detectedToParams,
-  type CatalogEntry,
-  type Detected,
-  type Generation,
-  type Preset,
-  type Library,
-  type Model,
-  type Recipe,
-  type Task,
-  type Usage,
-} from "@/lib/api";
-import { BatchGroup } from "@/components/BatchGroup";
-import { PasswordGate } from "@/components/PasswordGate";
-import { EmptyState, TakeSkeleton } from "@/components/EmptyState";
-import { LibraryView } from "@/components/LibraryView";
-import { Shell } from "@/components/shell/Shell";
-import type { View } from "@/components/shell/Sidebar";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowRight, Minus, Plus, Sparkles } from "lucide-react";
+import { estimateLyricsSeconds, type Preset } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
-import { Sparkles, Wand2 } from "lucide-react";
+import { useStore } from "@/lib/store";
+import { Sig } from "@/components/Sig";
+import { ago } from "@/components/TakeRow";
 
-const TAKE_COUNTS = [1, 2, 4];
+const COUNTS = [1, 2, 4, 8];
 
-export default function Home() {
-  const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
-  const [history, setHistory] = useState<Generation[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [locked, setLocked] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<View>("create");
+export default function CreatePage() {
+  const router = useRouter();
+  const { catalog, presets, runs, loading, error, queue } = useStore();
+  const { setQueue } = usePlayer();
 
   const [prompt, setPrompt] = useState("");
   const [lyrics, setLyrics] = useState("");
+  const [wordsOpen, setWordsOpen] = useState(false);
   const [selected, setSelected] = useState("");
   const [duration, setDuration] = useState(15);
   const [count, setCount] = useState(2);
-  const [presets, setPresets] = useState<Preset[]>([]);
-  // Musical values pinned from a take the user liked. Sent as provider params
-  // on the next run — the only route by which tempo and key enter the form.
-  const [pinned, setPinned] = useState<Record<string, unknown> | null>(null);
-  const [usage, setUsage] = useState<Usage | null>(null);
-  const [library, setLibrary] = useState<Library | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
-  const [reloadKey, setReloadKey] = useState(0);
-
+  // Filled in once, from the server's own defaults. Doing it in an effect that
+  // re-runs would overwrite what the user typed every time the store settles.
+  const seeded = useRef(false);
   useEffect(() => {
-    void (async () => {
-      try {
-        const [entries, past, starters, spend, lib] = await Promise.all([
-          getCatalog(),
-          listGenerations(60),
-          getPresets(),
-          getUsage(),
-          getLibrary(),
-        ]);
-        setCatalog(entries);
-        setHistory(past);
-        setPresets(starters);
-        setUsage(spend);
-        setLibrary(lib);
-        setLocked(false);
-        setLoading(false);
+    if (seeded.current || loading) return;
+    const start = presets.find((p) => p.default) ?? presets[0];
+    if (start) apply(start);
+    const first = catalog[0];
+    if (first?.models[0]) setSelected(`${first.provider}:${first.models[0].id}`);
+    seeded.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, presets, catalog]);
 
-        // The default preset loads silently, so the first screen is already
-        // filled in and immediately generatable. Nobody should have to learn
-        // the word "preset" to hear a note.
-        const initial = starters.find((p) => p.default) ?? starters[0];
-        if (initial) applyPreset(initial);
-        const first = entries[0];
-        if (first?.models[0]) {
-          setSelected(`${first.provider}:${first.models[0].id}`);
-        }
-      } catch (err) {
-        if (err instanceof UnauthorizedError) {
-          setLocked(true);
-          return;
-        }
-        setLoadError(
-          err instanceof Error ? err.message : "could not reach the Lyra API",
-        );
-        setLoading(false);
-      }
-    })();
-  }, [reloadKey]);
-
-  // "provider:model" is flattened into one <select> so the two cannot drift
-  // apart in local state.
+  // "provider:model" is one value so the two cannot drift apart in state.
   const model = useMemo(() => {
-    if (!catalog) return null;
-    const [providerName, modelId] = selected.split(":");
-    const entry = catalog.find((c) => c.provider === providerName);
-    const found = entry?.models.find((m) => m.id === modelId);
-    return found ? { provider: providerName, ...found } : null;
+    const [provider, id] = selected.split(":");
+    const entry = catalog.find((c) => c.provider === provider);
+    const found = entry?.models.find((m) => m.id === id);
+    return found ? { provider, ...found } : null;
   }, [catalog, selected]);
 
   useEffect(() => {
     if (model?.maxSec && duration > model.maxSec) setDuration(model.maxSec);
   }, [model, duration]);
-
-  const batches = useMemo(() => groupIntoBatches(history), [history]);
-  // Create shows only the most recent work — the library is where the whole
-  // archive lives, and repeating it here would make composing feel like admin.
-  const recent = useMemo(() => batches.slice(0, 4), [batches]);
-
-  // Whatever is on screen is what the transport skips through.
-  const player = usePlayer();
-  useEffect(() => {
-    player.setQueue(view === "create" ? recent.flatMap((b) => b.takes) : history);
-  }, [view, recent, history, player]);
-
-  // Said before the click, not discovered after. A price we do not know is
-  // reported as unknown rather than guessed at or shown as free.
-  const estimateLine = useMemo(() => {
-    const takes = `${count} take${count > 1 ? "s" : ""}`;
-    if (!model) return takes;
-
-    const unit = model.costPerRunUsd;
-    if (unit === undefined) {
-      return `${takes} · cost unknown for this model`;
-    }
-    if (unit === 0) {
-      return `${takes} · runs locally, costs nothing`;
-    }
-    return `${takes} · about $${(unit * count).toFixed(3)} on ${model.provider}, billed to your own key`;
-  }, [count, model]);
 
   // Lyrics that outrun the take get truncated by the model, which is much
   // easier to explain here than after the fact.
@@ -147,399 +57,232 @@ export default function Home() {
     if (!model?.supportsLyrics || !lyrics.trim()) return null;
     const needed = estimateLyricsSeconds(lyrics);
     if (needed <= duration * 1.15) return null;
-    return `These lyrics run roughly ${Math.round(needed)}s. At ${duration}s the model will drop lines — trim them, or raise the length.`;
+    return `Your words run about ${Math.round(needed)}s; this take is ${duration}s — the model will drop lines.`;
   }, [lyrics, duration, model]);
 
-  async function queue(input: Parameters<typeof createGeneration>[0]) {
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      const takes = await createGeneration(input);
-      setHistory((prev) => [...takes, ...prev]);
-      // Spend changes the moment something is queued, not when it finishes.
-      void getUsage().then(setUsage).catch(() => {});
-      void getLibrary().then(setLibrary).catch(() => {});
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        setLocked(true);
-        return;
-      }
-      setSubmitError(err instanceof Error ? err.message : "generation failed");
-    } finally {
-      setSubmitting(false);
-    }
-  }
+  const onlyMock = catalog.length > 0 && catalog.every((c) => c.provider === "mock");
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!model || !prompt.trim()) return;
-    await queue({
-      prompt: prompt.trim(),
-      lyrics: model.supportsLyrics ? lyrics : "",
-      provider: model.provider,
-      model: model.id,
-      durationSec: duration,
-      count,
-      params: pinned ?? undefined,
-    });
-  }
-
-  /** Same recipe, new seed. The only axis that moves is the one we say moves. */
-  function rollAgain(from: Generation) {
-    const requested =
-      typeof from.params?.durationSec === "number"
-        ? from.params.durationSec
-        : (from.durationSec ?? 15);
-
-    void queue({
-      prompt: from.prompt,
-      lyrics: from.lyrics,
-      provider: from.provider,
-      model: from.model,
-      durationSec: requested,
-      parentId: from.id,
-      count: 1,
-    });
-  }
-
-  /** Everything on screen, audio plus recipe sidecars. No tier, no cap. */
-  async function exportAll() {
-    const ids = history.map((g) => g.id);
-    if (ids.length === 0) return;
-    try {
-      await exportTakes(ids);
-    } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "export failed");
-    }
-  }
-
-  /**
-   * Deletes every unstarred take. Confirmed because it is irreversible, and
-   * stated in counts rather than percentages so the number is concrete.
-   */
-  async function prune() {
-    if (!library) return;
-    const ok = window.confirm(
-      `Delete ${library.prunable} unkept take${library.prunable === 1 ? "" : "s"} and their audio? ` +
-        `The ${library.favourites} you starred stay. This cannot be undone.`,
-    );
-    if (!ok) return;
-
-    try {
-      await pruneUnfavourited();
-      const [past, lib] = await Promise.all([listGenerations(60), getLibrary()]);
-      setHistory(past);
-      setLibrary(lib);
-    } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "delete failed");
-    }
-  }
-
-  /**
-   * The model a take came from, so its card can decide which verbs to show. A
-   * take generated by a model that is no longer configured yields null, which
-   * correctly hides every verb rather than offering one that cannot run.
-   */
-  function modelOf(g: Generation): Model | null {
-    const entry = catalog?.find((c) => c.provider === g.provider);
-    return entry?.models.find((m) => m.id === g.model) ?? null;
-  }
-
-  /** Act on an existing take: extend it, redo part of it, or restyle it. */
-  function act(source: Generation, task: Task, range?: [number, number]) {
-    const requested =
-      typeof source.params?.durationSec === "number"
-        ? source.params.durationSec
-        : (source.durationSec ?? 15);
-
-    void queue({
-      // Cover is the one verb where a new description is the point, so it
-      // takes whatever is in the form; the others keep the source's own.
-      prompt: task === "cover" && prompt.trim() ? prompt.trim() : source.prompt,
-      lyrics: source.lyrics,
-      provider: source.provider,
-      model: source.model,
-      durationSec: requested,
-      task,
-      sourceId: source.id,
-      rangeStartSec: range?.[0],
-      rangeEndSec: range?.[1],
-      count: 1,
-    });
-  }
-
-  function pinDetected(d: Detected) {
-    setPinned(detectedToParams(d));
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  function applyPreset(p: Preset) {
+  function apply(p: Preset) {
     setPrompt(p.prompt);
     setLyrics(p.lyrics ?? "");
     setDuration(p.durationSec);
+    if (p.lyrics) setWordsOpen(true);
   }
 
-  /** Load a take's recipe back into the form so one field can be changed. */
-  function startFrom(recipe: Recipe) {
-    setPrompt(recipe.prompt);
-    setLyrics(recipe.lyrics);
-    setSelected(`${recipe.provider}:${recipe.model}`);
-    setDuration(recipe.durationSec);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+  async function generate() {
+    if (!model || !prompt.trim() || busy) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      const created = await queue({
+        prompt: prompt.trim(),
+        lyrics: model.supportsLyrics ? lyrics : "",
+        provider: model.provider,
+        model: model.id,
+        durationSec: duration,
+        count,
+      });
+      // Straight to the run. What happens next is the thing worth watching,
+      // and it has a URL you can send someone.
+      const run = created[0]?.batchId ?? created[0]?.id;
+      if (run) router.push(`/runs/${run}`);
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : "could not queue this run");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  // The mock is always registered, so "no real provider" is the useful signal.
-  const onlyMock =
-    catalog !== null && catalog.every((entry) => entry.provider === "mock");
+  // G, because this screen has exactly one verb.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "g" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
+      e.preventDefault();
+      void generate();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
-  if (locked) {
-    return <PasswordGate onUnlocked={() => setReloadKey((k) => k + 1)} />;
-  }
+  const last = runs[0];
+
+  // Skipping in the transport follows what this screen offers, which here is
+  // the run it shows.
+  useEffect(() => { setQueue(last?.takes ?? []); }, [last, setQueue]);
 
   return (
-    <Shell
-      view={view}
-      onView={setView}
-      usage={usage}
-      library={library}
-      provider={onlyMock ? "offline" : (model?.provider ?? null)}
-    >
-      {view === "create" ? (
-        <div className="mx-auto max-w-3xl px-6 py-8">
-          {loadError && (
-            <Notice tone="bad">
-              Could not reach the API at{" "}
-              <code className="font-mono">{process.env.NEXT_PUBLIC_API_URL}</code>
-              . {loadError}
-            </Notice>
-          )}
-
-          <form onSubmit={submit}>
-            {presets.length > 0 && (
-              <div className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-2">
-                <span className="label mr-1">start from</span>
-                {presets.map((p) => {
-                  const on = prompt === p.prompt;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => applyPreset(p)}
-                      title={p.description}
-                      aria-pressed={on}
-                      className={`rounded-full border px-2.5 py-0.5 text-[0.8125rem] transition active:scale-[0.98] ${
-                        on
-                          ? "border-gen-500 bg-gen-700/30 text-gen-400"
-                          : "border-ink-800 text-ink-400 hover:border-ink-600 hover:text-ink-300"
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* The prompt is the one thing on this screen that matters most, so
-                it is the only thing set at reading size. */}
-            <textarea
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              rows={2}
-              aria-label="Prompt"
-              placeholder="Describe the style, instruments, and mood…"
-              className="field-sizing-content w-full resize-none border-0 border-b border-ink-800 bg-transparent pb-3 text-lg leading-snug text-ink-100 outline-none placeholder:text-ink-600 focus:border-gen-500 focus:outline-none"
-            />
-
-            {model?.supportsLyrics && (
-              <details className="group mt-4">
-                <summary className="label cursor-pointer list-none transition hover:text-ink-300">
-                  lyrics {lyrics.trim() ? "· added" : "· optional"}
-                </summary>
-                <textarea
-                  value={lyrics}
-                  onChange={(e) => setLyrics(e.target.value)}
-                  rows={6}
-                  aria-label="Lyrics"
-                  placeholder={"[verse]\n…"}
-                  className="mt-3 w-full resize-y rounded-lg border border-ink-800 bg-ink-900 px-3 py-2.5 font-mono text-[0.8125rem] leading-relaxed text-ink-300 outline-none placeholder:text-ink-600 focus:border-gen-500"
-                />
-              </details>
-            )}
-
-            {/* Instrument panel: everything secondary, on one line, values in
-                mono because they are settings rather than prose. */}
-            <div className="mt-7 flex flex-wrap items-end gap-x-8 gap-y-5">
-              <label className="min-w-52 flex-1">
-                <span className="label mb-2 block">model</span>
-                <select
-                  value={selected}
-                  onChange={(e) => setSelected(e.target.value)}
-                  disabled={!catalog?.length}
-                  className="w-full rounded-lg border border-ink-800 bg-ink-900 px-2.5 py-1.5 text-[0.8125rem] text-ink-100 outline-none focus:border-gen-500 disabled:opacity-50"
-                >
-                  {catalog?.map((entry) =>
-                    entry.models.map((m) => (
-                      <option key={`${entry.provider}:${m.id}`} value={`${entry.provider}:${m.id}`}>
-                        {m.label}
-                      </option>
-                    )),
-                  )}
-                </select>
-              </label>
-
-              <label className="min-w-40 flex-1">
-                <span className="label mb-2 flex items-baseline justify-between">
-                  length
-                  <span className="font-mono text-ink-300 normal-case">{duration}s</span>
-                </span>
-                <input
-                  type="range"
-                  min={5}
-                  max={model?.maxSec ?? 30}
-                  step={5}
-                  value={duration}
-                  onChange={(e) => setDuration(Number(e.target.value))}
-                  className="w-full accent-gen-500"
-                />
-              </label>
-
-              <div>
-                <span className="label mb-2 block">takes</span>
-                <div className="flex overflow-hidden rounded-lg border border-ink-800">
-                  {TAKE_COUNTS.map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setCount(n)}
-                      aria-pressed={count === n}
-                      className={`w-10 py-1.5 font-mono text-[0.8125rem] transition not-last:border-r not-last:border-ink-800 ${
-                        count === n
-                          ? "bg-gen-700/40 text-gen-400"
-                          : "text-ink-500 hover:bg-ink-850 hover:text-ink-300"
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {onlyMock && (
-              <p className="mt-4 text-[0.8125rem] leading-relaxed text-ink-500">
-                You are on the offline model — it proves the pipeline works but it
-                is not music. Add a{" "}
-                <a
-                  href="https://replicate.com/account/api-tokens"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-ink-300 underline decoration-ink-600 underline-offset-2 hover:text-gen-400"
-                >
-                  Replicate token
-                </a>{" "}
-                or point <code className="font-mono">LYRA_ACESTEP_URL</code> at a
-                local server.
-              </p>
-            )}
-
-            {pinned && (
-              <div className="mt-4 flex flex-wrap items-center gap-2 text-[0.8125rem]">
-                <span className="label">asking for</span>
-                {Object.entries(pinned).map(([k, v]) => (
-                  <span key={k} className="rounded border border-gen-700 px-2 py-0.5 font-mono text-gen-400">
-                    {String(v)}
-                  </span>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setPinned(null)}
-                  className="text-ink-500 underline underline-offset-2 hover:text-ink-300"
-                >
-                  clear
-                </button>
-              </div>
-            )}
-
-            {lyricsWarning && <Notice tone="warn">{lyricsWarning}</Notice>}
-            {submitError && <Notice tone="bad">{submitError}</Notice>}
-
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-              <p className="font-mono text-[0.75rem] text-ink-500">{estimateLine}</p>
-              <button
-                type="submit"
-                disabled={submitting || !model || !prompt.trim()}
-                className="flex items-center gap-2 rounded-lg bg-gen-500 px-5 py-2.5 text-[0.875rem] font-medium text-ink-950 transition hover:bg-gen-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-ink-800 disabled:text-ink-600"
-              >
-                {submitting ? (
-                  <>
-                    <Wand2 size={15} className="animate-pulse" />
-                    Queueing…
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={15} />
-                    {count > 1 ? `Generate ${count} takes` : "Generate"}
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
-
-          <section className="mt-12">
-            <h2 className="label mb-5 border-b border-ink-800 pb-3">this session</h2>
-
-            {loading ? (
-              <div className="space-y-3">
-                <TakeSkeleton />
-                <TakeSkeleton />
-              </div>
-            ) : recent.length === 0 ? (
-              <EmptyState
-                icon={<Sparkles size={20} />}
-                title="Nothing generated yet"
-                body="Pick a starting point above and press Generate. It works with no API key — the offline model runs on this machine."
-              />
-            ) : (
-              <div className="space-y-9">
-                {recent.map((batch) => (
-                  <BatchGroup
-                    key={batch.key}
-                    batch={batch}
-                    onRollAgain={rollAgain}
-                    onStartFrom={startFrom}
-                    onPinDetected={pinDetected}
-                    modelOf={modelOf}
-                    onAct={act}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
+    <div>
+      {onlyMock && (
+        <div className="strip">
+          <span className="flex-1">
+            No model is configured, so you are on the offline mock — it proves the
+            pipeline works, but it is not music.
+          </span>
+          <Link href="/settings" className="btn btn-sm shrink-0">Connect one</Link>
         </div>
-      ) : (
-        <LibraryView
-          history={history}
-          library={library}
-          onRollAgain={rollAgain}
-          onStartFrom={startFrom}
-          onPinDetected={pinDetected}
-          modelOf={modelOf}
-          onAct={act}
-          onExportAll={() => void exportAll()}
-          onPrune={() => void prune()}
-          onGoCreate={() => setView("create")}
-        />
       )}
-    </Shell>
-  );
-}
 
-function Notice({ tone, children }: { tone: "warn" | "bad"; children: React.ReactNode }) {
-  const accent = tone === "bad" ? "border-l-bad text-bad" : "border-l-warn text-warn";
-  return (
-    <div className={`mt-4 border-l-2 py-1 pl-3 text-[0.8125rem] leading-relaxed ${accent}`}>
-      {children}
+      <div className="pane">
+        <h1 className="title" tabIndex={-1}>Create</h1>
+
+        {error && (
+          <p className="fail mt-4 text-[0.8125rem] text-ink2">
+            {error}
+            <code>the API is not answering — check LYRA_API_URL and that the container is up</code>
+          </p>
+        )}
+
+        {presets.length > 0 && (
+          <div className="mt-[22px] mb-3.5 flex flex-wrap items-center gap-1.5">
+            <span className="label mr-1">start from</span>
+            {presets.map((p) => (
+              <button
+                key={p.id} type="button" onClick={() => apply(p)}
+                title={p.description} aria-pressed={prompt === p.prompt}
+                className="chip"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* The prompt is the one thing on this screen that matters most, so it
+            is the only thing set at reading size. */}
+        <textarea
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          rows={2}
+          aria-label="Prompt"
+          placeholder="Describe the style, instruments, and mood…"
+          className="field-sizing-content w-full resize-none select-text border-0 border-b border-[var(--edge)] bg-transparent pb-3 text-[1.1875rem] leading-[1.35] tracking-[-0.02em] outline-none placeholder:text-ink4"
+        />
+
+        {model?.supportsLyrics && (
+          <div className="mt-3.5">
+            <button type="button" onClick={() => setWordsOpen((v) => !v)} className="btn btn-ghost">
+              {wordsOpen ? <Minus size={13} /> : <Plus size={13} />}
+              {lyrics.trim() ? "Words" : "Add words"}
+            </button>
+            <div className="reveal" data-open={wordsOpen}>
+              <div>
+                <textarea
+                  value={lyrics} onChange={(e) => setLyrics(e.target.value)}
+                  rows={5} aria-label="Lyrics" placeholder={"[verse]\n…"}
+                  className="field mt-2 resize-y font-mono text-[0.78125rem] leading-relaxed"
+                />
+                {lyricsWarning && (
+                  <p className="mt-1.5 font-mono text-[0.71875rem] text-warn">{lyricsWarning}</p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="mt-[26px] flex flex-wrap items-end gap-x-[26px] gap-y-5">
+          <label className="min-w-[210px] flex-1">
+            <span className="label mb-[7px] block">model</span>
+            <select
+              value={selected} onChange={(e) => setSelected(e.target.value)}
+              disabled={catalog.length === 0} className="field"
+            >
+              {catalog.map((entry) =>
+                entry.models.map((m) => (
+                  <option key={`${entry.provider}:${m.id}`} value={`${entry.provider}:${m.id}`}>
+                    {m.label} — {entry.provider}
+                  </option>
+                )),
+              )}
+            </select>
+          </label>
+
+          <label className="min-w-[170px] flex-1">
+            <span className="label mb-[7px] flex items-baseline justify-between">
+              length
+              <span className="tnum font-mono text-ink2 normal-case tracking-normal">{duration}s</span>
+            </span>
+            <input
+              type="range" min={5} max={model?.maxSec ?? 30} step={5} value={duration}
+              onChange={(e) => setDuration(Number(e.target.value))}
+              className="w-full accent-accent"
+            />
+          </label>
+
+          <div>
+            <span className="label mb-[7px] block">takes</span>
+            <div className="flex overflow-hidden rounded-3 border border-[var(--hairline)]">
+              {COUNTS.map((n) => (
+                <button
+                  key={n} type="button" onClick={() => setCount(n)} aria-pressed={count === n}
+                  className={`w-[38px] py-1.5 font-mono text-[0.78125rem] transition-colors duration-[var(--m-1)] ease-[var(--ease-out)] ${
+                    count === n ? "bg-s3 text-ink" : "text-ink3 hover:bg-s2 hover:text-ink2"
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {failure && (
+          <p className="fail mt-4 text-[0.8125rem] text-ink2">
+            Could not queue this run.<code>{failure}</code>
+          </p>
+        )}
+
+        {/* Said before the click, not discovered after. A price we do not know
+            is reported as unknown rather than guessed at or shown as free. */}
+        <div className="mt-[26px] flex flex-wrap items-center justify-between gap-3.5">
+          <p className="tnum font-mono text-[0.75rem] text-ink3">
+            {count} take{count > 1 ? "s" : ""}
+            {model?.costPerRunUsd
+              ? <> × ${model.costPerRunUsd.toFixed(3)} = <span className="text-ink2">${(model.costPerRunUsd * count).toFixed(3)}</span> on your {model.provider} key</>
+              : model?.costPerRunUsd === 0
+                ? <> · free · runs on your machine</>
+                : <> · cost unknown for this model</>}
+          </p>
+          <button
+            type="button" onClick={() => void generate()}
+            disabled={busy || !model || !prompt.trim()}
+            title="Generate (G)"
+            className="btn btn-primary"
+          >
+            <Sparkles size={15} />
+            {busy ? "Queueing…" : count > 1 ? `Generate ${count} takes` : "Generate"}
+          </button>
+        </div>
+
+        <div className="sec">
+          <span className="label">last run</span>
+          <Link href="/library" className="font-mono text-[0.65rem] text-ink3 hover:text-ink2">
+            all takes →
+          </Link>
+        </div>
+
+        {last ? (
+          <Link
+            href={`/runs/${last.id}`}
+            className="row"
+            style={{ gridTemplateColumns: "40px 1fr auto" }}
+          >
+            <Sig seed={last.takes[0]?.seed} size={40} />
+            <span className="min-w-0">
+              <span className="block truncate text-[0.8125rem]">{last.prompt}</span>
+              <span className="mt-px block font-mono text-[0.65rem] text-ink4">
+                {last.provider} · {last.takes.length} take{last.takes.length > 1 ? "s" : ""} · {ago(last.createdAt)}
+              </span>
+            </span>
+            <ArrowRight size={15} className="text-ink4" />
+          </Link>
+        ) : (
+          <p className="px-2.5 py-3 text-[0.8125rem] text-ink3">
+            {loading ? "Loading…" : "Nothing generated yet. Press Generate — it works with no API key."}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,8 +1,9 @@
 "use client";
 
-import { Download, Pause, Play, SkipBack, SkipForward, Star, X } from "lucide-react";
+import { Download, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { audioUrl } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
+import { signature } from "@/lib/signature";
 
 function clock(seconds: number): string {
   if (!Number.isFinite(seconds)) return "0:00";
@@ -12,120 +13,85 @@ function clock(seconds: number): string {
 }
 
 /**
- * The transport: what is playing, and the controls for it, fixed to the foot of
- * the shell.
+ * What is playing, and the controls for it.
  *
- * It is absent until something is playing rather than sitting there empty —
- * a permanently dead control strip is the sort of thing that makes a product
+ * Absent until something is playing rather than sitting there empty — a
+ * permanently dead control strip is the sort of thing that makes a product
  * feel like a mockup of itself.
  */
 export function Transport() {
   const { current, playing, time, duration, toggle, seek, stop, skip } = usePlayer();
-
   if (!current) return null;
 
   const total = duration || current.durationSec || 0;
-  const progress = total > 0 ? (time / total) * 100 : 0;
+  const progress = total > 0 ? time / total : 0;
 
   return (
-    <div className="border-t border-ink-800 bg-ink-900/95 backdrop-blur">
-      {/* The seek bar is the full width of the transport and sits on its top
-          edge, so the whole strip reads as one instrument. */}
-      <label className="group relative block h-1 cursor-pointer bg-ink-800">
+    <div className="border-t border-[var(--hairline)] bg-s1">
+      {/* The seek bar spans the whole transport and sits on its top edge, so
+          the strip reads as one instrument rather than a row of parts. */}
+      <label className="relative block h-0.5 cursor-pointer bg-s3">
         <span
-          className="absolute inset-y-0 left-0 bg-gen-500 transition-[width] duration-100"
-          style={{ width: `${progress}%` }}
+          className="absolute inset-y-0 left-0 w-full origin-left bg-accent"
+          style={{ transform: `scaleX(${progress})` }}
         />
         <input
-          type="range"
-          min={0}
-          max={Math.max(1, total)}
-          step={0.1}
-          value={time}
+          type="range" min={0} max={Math.max(1, total)} step={0.1} value={time}
           onChange={(e) => seek(Number(e.target.value))}
           aria-label="Seek"
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
         />
       </label>
 
-      <div className="mx-auto flex max-w-6xl items-center gap-4 px-5 py-2.5">
+      <div className="flex h-[calc(var(--transport-h)-2px)] items-center gap-3 px-4">
         <div className="flex items-center gap-1">
-          <IconButton label="Previous take" onClick={() => skip(-1)}>
-            <SkipBack size={16} />
-          </IconButton>
-
+          <Icon label="Previous take" onClick={() => skip(-1)}><SkipBack size={15} /></Icon>
           <button
-            type="button"
-            onClick={toggle}
-            aria-label={playing ? "Pause" : "Play"}
-            className="grid size-9 place-items-center rounded-full bg-gen-500 text-ink-950 transition hover:bg-gen-400 active:scale-95"
+            type="button" onClick={toggle} aria-label={playing ? "Pause" : "Play"}
+            className="grid size-[34px] place-items-center rounded-full bg-accent text-s0 transition-[opacity,transform] duration-[var(--m-1)] ease-[var(--ease-out)] hover:opacity-[.88] active:scale-[var(--press-sm)]"
           >
-            {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+            {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" className="ml-0.5" />}
           </button>
-
-          <IconButton label="Next take" onClick={() => skip(1)}>
-            <SkipForward size={16} />
-          </IconButton>
+          <Icon label="Next take" onClick={() => skip(1)}><SkipForward size={15} /></Icon>
         </div>
 
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[0.8125rem] leading-tight text-ink-100">
-            {current.prompt}
-          </p>
-          <p className="mt-0.5 hidden truncate font-mono text-[0.6875rem] text-ink-600 sm:block">
-            {current.favourite && <Star size={10} className="mr-1 inline fill-warn text-warn" />}
-            seed {current.seed ?? "—"}
-            <span className="text-ink-700"> · </span>
-            {current.model}
-          </p>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          {current.seed !== undefined && (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img src={signature(current.seed, 32)} alt="" width={32} height={32}
+                 className="size-8 shrink-0 rounded-2" />
+          )}
+          <div className="min-w-0">
+            <p className="truncate text-[0.8125rem] leading-tight">{current.prompt}</p>
+            <p className="mt-px hidden truncate font-mono text-[0.65rem] text-ink4 sm:block">
+              seed {current.seed ?? "—"} · {current.model}
+            </p>
+          </div>
         </div>
 
-        <span className="hidden shrink-0 font-mono text-[0.6875rem] text-ink-500 sm:inline">
-          {clock(time)}
-          <span className="text-ink-700"> / </span>
-          {clock(total)}
+        <span className="tnum hidden shrink-0 font-mono text-[0.65rem] text-ink4 sm:inline">
+          {clock(time)} <span className="text-ink4/50">/</span> {clock(total)}
         </span>
 
         <div className="flex items-center gap-1">
-          <span className="hidden sm:contents">
-            <IconButton label="Download" href={audioUrl(current.id)} download={`lyra-${current.id.slice(0, 8)}`}>
-              <Download size={15} />
-            </IconButton>
-          </span>
-          <IconButton label="Close player" onClick={stop}>
-            <X size={15} />
-          </IconButton>
+          <a href={audioUrl(current.id)} download={`lyra-${current.id.slice(0, 8)}`}
+             aria-label="Download" title="Download"
+             className="grid size-[30px] place-items-center rounded-2 text-ink3 transition-[background-color,color] duration-[var(--m-1)] ease-[var(--ease-out)] hover:bg-s3 hover:text-ink">
+            <Download size={15} />
+          </a>
+          <Icon label="Close player" onClick={stop}><X size={15} /></Icon>
         </div>
       </div>
     </div>
   );
 }
 
-function IconButton({
-  label,
-  onClick,
-  href,
-  download,
-  children,
-}: {
-  label: string;
-  onClick?: () => void;
-  href?: string;
-  download?: string;
-  children: React.ReactNode;
-}) {
-  const style =
-    "grid size-8 place-items-center rounded text-ink-500 transition hover:bg-ink-800 hover:text-ink-100 active:scale-95";
-
-  if (href) {
-    return (
-      <a href={href} download={download} aria-label={label} title={label} className={style}>
-        {children}
-      </a>
-    );
-  }
+function Icon({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} title={label} className={style}>
+    <button
+      type="button" onClick={onClick} aria-label={label} title={label}
+      className="grid size-[30px] place-items-center rounded-2 text-ink3 transition-[background-color,color,transform] duration-[var(--m-1)] ease-[var(--ease-out)] hover:bg-s3 hover:text-ink hover:duration-[var(--m-0)] active:scale-[var(--press-sm)]"
+    >
       {children}
     </button>
   );

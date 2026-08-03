@@ -1,0 +1,129 @@
+"use client";
+
+import Link from "next/link";
+import { Star } from "lucide-react";
+import { type Generation } from "@/lib/api";
+import { usePlayer } from "@/lib/player";
+import { useStore } from "@/lib/store";
+import { Sig, SigPlay } from "@/components/Sig";
+import { Bars } from "@/components/Bars";
+
+export function ago(iso: string): string {
+  const secs = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (secs < 60) return "just now";
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
+  return `${Math.floor(secs / 86400)}d ago`;
+}
+
+/**
+ * One take, as a line in a list.
+ *
+ * The whole line is a link to the take; the mark inside it is a button that
+ * plays. Nesting a button in a link is invalid, so the row is a <div> holding
+ * a stretched link — the anchor covers the row for hit-testing and keyboard
+ * focus, and the mark sits above it.
+ */
+export function TakeRow({ take, index }: { take: Generation; index?: number }) {
+  const { play, current, playing } = usePlayer();
+  const { toggleFavourite } = useStore();
+
+  const active = current?.id === take.id;
+  const ready = take.status === "succeeded";
+  const failed = take.status === "failed";
+
+  return (
+    <div
+      data-on={active}
+      className="row relative isolate"
+      style={{ gridTemplateColumns: "26px 40px 1fr auto" }}
+    >
+      <span className={`text-center font-mono text-[0.6875rem] ${active ? "text-accent" : "text-ink4"}`}>
+        {active && playing ? (
+          <span className="eq" aria-label="playing"><i /><i /><i /></span>
+        ) : (
+          (index ?? 0) + 1
+        )}
+      </span>
+
+      {ready ? (
+        <SigPlay
+          seed={take.seed} size={40} active={active} playing={active && playing}
+          onClick={() => play(take)} label={`Play ${take.prompt}`}
+        />
+      ) : (
+        <Sig seed={take.seed} size={40} className={failed ? "opacity-30 grayscale" : "opacity-40"} />
+      )}
+
+      <span className="min-w-0">
+        <Link
+          href={`/takes/${take.id}`}
+          className={`block truncate text-[0.8125rem] before:absolute before:inset-0 before:z-0 before:content-[''] ${active ? "text-accent" : ""}`}
+        >
+          {take.prompt || "untitled"}
+        </Link>
+        <span className="mt-px block truncate font-mono text-[0.65rem] text-ink4">
+          {failed
+            ? (take.error ?? "failed")
+            : ready
+              ? `seed ${take.seed ?? "—"} · ${take.model}`
+              : `${take.message || take.status} · ${Math.round(take.progress * 100)}%`}
+        </span>
+      </span>
+
+      <span className="z-10 flex items-center gap-2.5 font-mono text-[0.65rem] text-ink4">
+        {take.task !== "generate" && <span className="text-src">{take.task}</span>}
+        {take.durationSec ? <span className="tnum">{Math.round(take.durationSec)}s</span> : null}
+        <span className="hidden sm:inline">{ago(take.createdAt)}</span>
+        <button
+          type="button"
+          onClick={() => void toggleFavourite(take.id)}
+          aria-pressed={take.favourite}
+          aria-label={take.favourite ? "Unkeep" : "Keep"}
+          title={take.favourite ? "Kept — survives a prune" : "Keep"}
+          className="icon-btn size-[26px]"
+        >
+          <Star size={13} className={take.favourite ? "fill-warn text-warn" : ""} />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** The same take as a tile, for when the marks are what you are scanning. */
+export function TakeTile({ take }: { take: Generation }) {
+  const { play, current, playing } = usePlayer();
+  const active = current?.id === take.id;
+  const ready = take.status === "succeeded";
+
+  return (
+    <div data-on={active} className="card relative isolate">
+      <div className="relative">
+        {ready ? (
+          <button
+            type="button"
+            onClick={() => play(take)}
+            aria-label={`Play ${take.prompt}`}
+            className="group relative z-10 block w-full"
+          >
+            <Sig seed={take.seed} size={148} fill />
+            <span
+              data-on={active}
+              className="absolute inset-0 grid place-items-center rounded-3 bg-[rgba(6,6,8,0.45)] text-[0.6875rem] font-mono text-white opacity-0 transition-opacity duration-[var(--m-1)] ease-[var(--ease-out)] group-hover:opacity-100 group-hover:duration-[var(--m-0)] data-[on=true]:opacity-100"
+            >
+              {active && playing ? "playing" : "play"}
+            </span>
+          </button>
+        ) : (
+          <Sig seed={take.seed} size={148} fill className="opacity-40" />
+        )}
+      </div>
+
+      <Link href={`/takes/${take.id}`} className="line-clamp-2 text-[0.78125rem] leading-snug before:absolute before:inset-0 before:content-['']">
+        {take.prompt || "untitled"}
+      </Link>
+      <Bars seed={take.seed} count={24} height={16} />
+      <span className="font-mono text-[0.625rem] text-ink4">seed {take.seed ?? "—"}</span>
+    </div>
+  );
+}
