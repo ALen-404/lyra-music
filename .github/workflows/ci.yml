@@ -61,12 +61,25 @@ jobs:
         run: |
           set -euo pipefail
           docker compose up -d
-          for i in $(seq 1 60); do
-            curl -sf localhost:8080/api/health >/dev/null && break
-            sleep 2
-          done
-          curl -sf localhost:8080/api/health
-          curl -sf -o /dev/null -w 'web %{http_code}\n' localhost:3000
+
+          # Each service gets its own wait. The api answering says nothing about
+          # the web container, which starts second and takes its own moment.
+          wait_for() {
+            for i in $(seq 1 60); do
+              curl -sf -o /dev/null "$2" && { echo "$1 up"; return 0; }
+              sleep 2
+            done
+            echo "$1 never answered at $2"
+            return 1
+          }
+          wait_for api http://localhost:8080/api/health
+          wait_for web http://localhost:3000
+
+          curl -sf http://localhost:8080/api/health
+          # The page the browser is handed must carry the API URL, or the whole
+          # UI shows "the API is not answering" for a stack that is running.
+          curl -sf http://localhost:3000 | grep -q '__LYRA_API_URL__="http://localhost:8080"' \
+            || { echo "the page was not given the right API url"; exit 1; }
 
       - name: dump logs on failure
         if: failure()
