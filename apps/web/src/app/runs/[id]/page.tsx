@@ -20,7 +20,7 @@ import { Bars } from "@/components/Bars";
  */
 export default function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { runById, modelOf, queue, loading } = useStore();
+  const { runById, modelOf, queue, loading, fetchRun } = useStore();
   const { setQueue } = usePlayer();
   const toast = useToast();
   const [copied, setCopied] = useState(false);
@@ -28,6 +28,18 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
   const run = runById(id);
   const takes = run?.takes ?? [];
+
+  // A run's id is its batch id, not any take's, and Create routes here
+  // precisely because the URL is shareable. Fetch the batch before saying no.
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (run || loading) return;
+    let cancelled = false;
+    void fetchRun(id).then((found) => {
+      if (!cancelled && !found) setMissing(true);
+    });
+    return () => { cancelled = true; };
+  }, [id, run, loading, fetchRun]);
 
   useEffect(() => {
     setQueue(takes);
@@ -37,7 +49,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
     return (
       <div className="pane">
         <p className="text-[0.8125rem] text-ink3">
-          {loading ? "Loading…" : "That run is not in this library."}
+          {missing ? "That run is not in this library." : "Loading…"}
         </p>
       </div>
     );

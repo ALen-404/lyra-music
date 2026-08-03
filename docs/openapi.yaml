@@ -189,11 +189,37 @@ paths:
   /api/generations:
     get:
       tags: [generation]
-      summary: Recent takes, newest first
+      summary: Takes, newest first
+      description: |
+        Pages backwards with a cursor. Pass the `createdAt` **and** `id` of the
+        oldest take you already have and you get the ones before it; a page
+        shorter than `limit` is the end of the archive.
+
+        Both halves of the cursor are required. A batch is inserted in one
+        transaction, so its takes share `createdAt` to the microsecond, and a
+        cursor on time alone drops or repeats takes at that boundary.
+
+        A `limit` over the maximum is clamped to the maximum, not reduced —
+        asking for 500 and receiving 50 is a lie that looks like an answer.
       parameters:
         - name: limit
           in: query
           schema: { type: integer, default: 50, maximum: 200 }
+        - name: before
+          in: query
+          description: RFC 3339 timestamp of the oldest take already held.
+          schema: { type: string, format: date-time }
+        - name: beforeId
+          in: query
+          description: Id of that same take. Required whenever `before` is given.
+          schema: { type: string, format: uuid }
+        - name: batchId
+          in: query
+          description: |
+            Every take of one run, oldest first, ignoring paging. A run's URL is
+            its batch id rather than any take's, so this is how a link to a run
+            outside the current page is resolved.
+          schema: { type: string, format: uuid }
       responses:
         "200":
           description: Takes

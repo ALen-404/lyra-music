@@ -236,3 +236,131 @@ func TestClaimHandsOneRowToOneWorker(t *testing.T) {
 		}
 	}
 }
+
+// Everything past the newest page used to be unreachable: no cursor, and a
+// limit over 200 silently became 50. Take 201 could not be opened, searched,
+// played, or exported, while the header above the list reported the true total.
+//
+// The boundary that matters is a batch: CreateBatch inserts in one transaction,
+// so its rows share created_at to the microsecond. Ordering on time alone drops
+// or repeats takes exactly there, which is why the cursor carries the id too.
+func TestPagingDoesNotDropOrRepeatWithinABatch(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+
+	const size = 5
+	batch, err := s.CreateBatch(ctx, NewGeneration{
+		Prompt: "paging probe", Provider: "mock", Model: "sine",
+		DurationSec: 5, Task: "generate",
+	}, size)
+	if err != nil {
+		t.Fatalf("create batch: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, g := range batch {
+			_, _ = s.Pool.Exec(context.Background(), `delete from generations where id = $1`, g.ID)
+		}
+	})
+
+	want := map[uuid.UUID]bool{}
+	for _, g := range batch {
+		want[g.ID] = true
+	}
+
+	// Two at a time, straight through the batch, which forces a cursor to land
+	// mid-batch on rows sharing a timestamp.
+	seen := map[uuid.UUID]int{}
+	var before *time.Time
+	var beforeID *uuid.UUID
+	for page := 0; page < 20; page++ {
+		got, err := s.ListGenerations(ctx, 2, before, beforeID)
+		if err != nil {
+			t.Fatalf("page %d: %v", page, err)
+		}
+		if len(got) == 0 {
+			break
+		}
+		for _, g := range got {
+			if want[g.ID] {
+				seen[g.ID]++
+			}
+		}
+		last := got[len(got)-1]
+		before, beforeID = &last.CreatedAt, &last.ID
+		if len(seen) == len(want) {
+			break
+		}
+	}
+
+	for id := range want {
+		switch seen[id] {
+		case 1: // exactly once, which is the whole assertion
+		case 0:
+			t.Errorf("%s was never returned by paging", id)
+		default:
+			t.Errorf("%s was returned %d times", id, seen[id])
+		}
+	}
+}
+
+// `lyra list -n 500` returning 50 is a lie that looks like an answer.
+func TestAnOverLargeLimitIsClampedToTheMaximum(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+
+	batch, err := s.CreateBatch(ctx, NewGeneration{
+		Prompt: "limit probe", Provider: "mock", Model: "sine",
+		DurationSec: 5, Task: "generate",
+	}, 3)
+	if err != nil {
+		t.Fatalf("create batch: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, g := range batch {
+			_, _ = s.Pool.Exec(context.Background(), `delete from generations where id = $1`, g.ID)
+		}
+	})
+
+	got, err := s.ListGenerations(ctx, 5000, nil, nil)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(got) < 3 {
+		t.Fatalf("an over-large limit returned %d takes; it should clamp to %d, not shrink",
+			len(got), MaxPageSize)
+	}
+	if len(got) > MaxPageSize {
+		t.Fatalf("returned %d takes, over the %d cap", len(got), MaxPageSize)
+	}
+}
+
+// A run's URL is its batch id, so a link to a run outside the loaded window can
+// only be resolved by that id.
+func TestListBatchReturnsTheWholeRun(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+
+	batch, err := s.CreateBatch(ctx, NewGeneration{
+		Prompt: "batch probe", Provider: "mock", Model: "sine",
+		DurationSec: 5, Task: "generate",
+	}, 4)
+	if err != nil {
+		t.Fatalf("create batch: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, g := range batch {
+			_, _ = s.Pool.Exec(context.Background(), `delete from generations where id = $1`, g.ID)
+		}
+	})
+	if batch[0].BatchID == nil {
+		t.Fatal("a batch was created without a batch id")
+	}
+
+	got, err := s.ListBatch(ctx, *batch[0].BatchID)
+	if err != nil {
+		t.Fatalf("list batch: %v", err)
+	}
+	if len(got) != len(batch) {
+		t.Fatalf("the run has %d takes, ListBatch returned %d", len(batch), len(got))
+	}
+}

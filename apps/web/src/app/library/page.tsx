@@ -27,7 +27,7 @@ const FILTERS: { key: FilterKey; label: string; hint: string }[] = [
 ];
 
 export default function LibraryPage() {
-  const { takes, library, loading, prune } = useStore();
+  const { takes, library, loading, prune, hasMore, loadingMore, loadMore } = useStore();
   const { setQueue } = usePlayer();
   const toast = useToast();
 
@@ -59,6 +59,11 @@ export default function LibraryPage() {
 
   // Skipping in the transport follows what is on screen, filters included.
   useEffect(() => { setQueue(shown); }, [shown, setQueue]);
+
+  // "All" is only all when nothing is filtered out *and* nothing is still
+  // unloaded. library.takes is the server's count; takes.length is ours.
+  const everything =
+    shown.length === takes.length && (!library || takes.length >= library.takes);
 
   function toggle(key: FilterKey) {
     setOn((prev) => {
@@ -109,7 +114,11 @@ export default function LibraryPage() {
             }
             title="Audio plus a sidecar carrying the full recipe. No tier, no cap."
           >
-            <Download size={13} /> Export {shown.length === takes.length ? "all" : "these"}
+            {/* Never "all" unless it is all. The header two lines up prints the
+                true total from the server, and this button used to say "Export
+                all" while sending whatever happened to be loaded — the headline
+                promise silently delivering four percent of the library. */}
+            <Download size={13} /> Export {everything ? "all" : `these ${shown.length}`}
           </button>
           <button
             type="button" className="btn btn-sm" disabled={busy || !library?.prunable}
@@ -160,6 +169,7 @@ export default function LibraryPage() {
       <div className="sec">
         <span className="label">
           {shown.length === takes.length ? `${takes.length} takes` : `${shown.length} of ${takes.length}`}
+          {library && takes.length < library.takes && ` · ${library.takes - takes.length} older not loaded`}
         </span>
       </div>
 
@@ -191,6 +201,14 @@ export default function LibraryPage() {
       ) : (
         <div className="flex flex-col gap-0.5">
           {shown.map((t, i) => <TakeRow key={t.id} take={t} index={i} />)}
+        </div>
+      )}
+
+      {hasMore && !loading && (
+        <div className="mt-5 flex justify-center">
+          <button type="button" className="btn btn-sm" disabled={loadingMore} onClick={loadMore}>
+            {loadingMore ? "Loading…" : "Load older takes"}
+          </button>
         </div>
       )}
     </div>

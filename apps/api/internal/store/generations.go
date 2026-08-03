@@ -14,6 +14,11 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
+// MaxPageSize bounds one page of takes. Large enough that nobody pages through
+// a normal library, small enough that a single request cannot ask Postgres for
+// an unbounded scan.
+const MaxPageSize = 200
+
 // ErrLeaseLost is returned when a worker tries to finish a generation it no
 // longer owns — the reaper requeued it, or something else moved it on. It is
 // not a failure of the generation, only of this attempt's right to record one.
@@ -236,12 +241,58 @@ func (s *Store) GetGeneration(ctx context.Context, id uuid.UUID) (*Generation, e
 		`select `+generationCols+` from generations where id = $1`, id))
 }
 
-func (s *Store) ListGenerations(ctx context.Context, limit int) ([]*Generation, error) {
-	if limit <= 0 || limit > 200 {
+// ListBatch returns every take queued together, oldest first.
+//
+// A run's URL is its batch id, and Create routes there because the URL is
+// shareable — so a run older than the loaded page needs a way to be fetched by
+// that id rather than by any take's.
+func (s *Store) ListBatch(ctx context.Context, batchID uuid.UUID) ([]*Generation, error) {
+	rows, err := s.Pool.Query(ctx,
+		`select `+generationCols+` from generations
+		 where batch_id = $1 order by created_at, id`, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []*Generation{}
+	for rows.Next() {
+		g, err := scanGeneration(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// ListGenerations returns takes newest first.
+//
+// `before` pages backwards through history: pass the createdAt of the oldest
+// take you already have and you get the ones before it. Without a cursor the
+// library was permanently the newest 200 — take 201 could not be opened,
+// searched, played, or exported, while the header above the list cheerfully
+// reported the true total.
+//
+// Ordering is (created_at, id) so a batch inserted in one transaction, whose
+// rows share a timestamp to the microsecond, cannot straddle a page boundary
+// and drop or repeat a take.
+func (s *Store) ListGenerations(ctx context.Context, limit int, before *time.Time, beforeID *uuid.UUID) ([]*Generation, error) {
+	// An over-large limit is clamped to the maximum, not silently reduced to
+	// something far smaller: `lyra list -n 500` returning 50 is a lie that
+	// looks like an answer.
+	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.Pool.Query(ctx,
-		`select `+generationCols+` from generations order by created_at desc limit $1`, limit)
+	if limit > MaxPageSize {
+		limit = MaxPageSize
+	}
+
+	rows, err := s.Pool.Query(ctx, `
+		select `+generationCols+` from generations
+		where ($2::timestamptz is null or (created_at, id) < ($2, $3))
+		order by created_at desc, id desc
+		limit $1`, limit, before, beforeID)
 	if err != nil {
 		return nil, err
 	}
