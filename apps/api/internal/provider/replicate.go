@@ -330,8 +330,7 @@ func (r *Replicate) download(ctx context.Context, output any, durationSec float6
 	if err != nil {
 		return nil, err
 	}
-	// No timeout: generated audio can be tens of megabytes.
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := streamClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

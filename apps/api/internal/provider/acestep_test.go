@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -184,5 +186,39 @@ func TestACEStepUnconfigured(t *testing.T) {
 	}
 	if _, err := p.Generate(context.Background(), Request{}, func(Progress) {}); err != ErrNotConfigured {
 		t.Errorf("want ErrNotConfigured, got %v", err)
+	}
+}
+
+// The registry hands one *ACEStep to every request goroutine, and Models() is
+// called from listing providers and twice more while queueing a generation. An
+// unsynchronised refresh here is not a wrong list — it is a torn slice header,
+// which is a process-killing memory fault the Recoverer cannot catch.
+func TestModelsIsSafeUnderConcurrency(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":["acestep-v15-turbo"]}`))
+	}))
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", nil)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if got := a.Models(); len(got) == 0 {
+				t.Error("Models() returned nothing")
+			}
+		}()
+	}
+	wg.Wait()
+
+	// The cache is held across the fetch, so sixteen callers ask the server
+	// once. Two tabs on /settings should not be two requests to a GPU box.
+	if n := atomic.LoadInt32(&hits); n != 1 {
+		t.Errorf("hit the server %d times, want 1", n)
 	}
 }

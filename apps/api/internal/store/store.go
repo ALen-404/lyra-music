@@ -39,11 +39,40 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 
 func (s *Store) Close() { s.Pool.Close() }
 
+// migrationLockID is arbitrary. Any two processes agreeing on the same number
+// serialise against each other, which is the whole requirement.
+const migrationLockID int64 = 8_675_309
+
 // Migrate applies any embedded migration that has not run yet. Each file runs
 // inside a transaction together with its bookkeeping row, so a failure part way
 // through leaves nothing half-applied.
 func (s *Store) Migrate(ctx context.Context) error {
-	_, err := s.Pool.Exec(ctx, `
+	// One process at a time. The check-then-apply below is not atomic and the
+	// migrations are not idempotent, so two API replicas starting together —
+	// `--scale api=2`, a rolling restart, or an api+worker split, since both
+	// roles call this — both saw "not applied", both opened a transaction, and
+	// the loser exited with a duplicate-relation error into a restart loop.
+	//
+	// Everything below runs on this one connection rather than on the pool. An
+	// advisory lock belongs to a session, so waiters hold a pool connection
+	// each while they block; going back to the pool for the actual work means
+	// the winner can find every connection taken by the waiters and deadlock
+	// against them. Holding one connection start to finish cannot.
+	conn, err := s.Pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire connection for migrations: %w", err)
+	}
+	defer conn.Release()
+
+	if _, err := conn.Exec(ctx, `select pg_advisory_lock($1)`, migrationLockID); err != nil {
+		return fmt.Errorf("take migration lock: %w", err)
+	}
+	defer func() {
+		// Best effort: the lock is released with the session regardless.
+		_, _ = conn.Exec(context.WithoutCancel(ctx), `select pg_advisory_unlock($1)`, migrationLockID)
+	}()
+
+	_, err = conn.Exec(ctx, `
 		create table if not exists schema_migrations (
 			version    text primary key,
 			applied_at timestamptz not null default now()
@@ -66,7 +95,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 	for _, name := range names {
 		var exists bool
-		err := s.Pool.QueryRow(ctx,
+		err := conn.QueryRow(ctx,
 			`select exists(select 1 from schema_migrations where version = $1)`, name,
 		).Scan(&exists)
 		if err != nil {
@@ -81,7 +110,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return err
 		}
 
-		tx, err := s.Pool.Begin(ctx)
+		tx, err := conn.Begin(ctx)
 		if err != nil {
 			return err
 		}

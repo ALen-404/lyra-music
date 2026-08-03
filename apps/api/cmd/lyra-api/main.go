@@ -89,6 +89,7 @@ func run(log *slog.Logger) error {
 		w := &worker.Worker{
 			Store: st, Storage: blobs, Registry: registry, Log: log,
 			Concurrency: cfg.WorkerConcurrency, MaxAttempts: cfg.MaxAttempts,
+			JobTimeout: cfg.JobTimeout,
 		}
 		wg.Add(1)
 		go func() {

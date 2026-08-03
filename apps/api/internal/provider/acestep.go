@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -46,8 +47,33 @@ type ACEStep struct {
 
 	// catalog is refreshed from the server, because a hardcoded model list goes
 	// stale and only the server knows what is actually loaded on this machine.
+	//
+	// Guarded because Models() is called from every request goroutine — listing
+	// providers, and twice more while queueing a generation — against the one
+	// shared instance the registry holds. Two concurrent refreshes assigning
+	// this slice unsynchronised is a data race the race detector flags, and a
+	// torn slice header is a process-killing memory fault rather than a wrong
+	// list.
+	mu        sync.Mutex
 	catalog   []Model
 	fetchedAt time.Time
+}
+
+// streamClient downloads a finished take.
+//
+// No Client.Timeout, because that clock covers the whole body and generated
+// audio can be tens of megabytes on a slow link. ResponseHeaderTimeout and
+// IdleConnTimeout bound the two things that actually hang — a peer that accepts
+// the connection and never replies, and one that stops mid-stream — so a
+// stalled download fails instead of pinning a worker goroutine for the life of
+// the process.
+var streamClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+	},
 }
 
 // free is defined in mock.go; a local model costs nothing per run either.
@@ -84,6 +110,12 @@ func (a *ACEStep) withTasks(m Model) Model {
 }
 
 func (a *ACEStep) Models() []Model {
+	// Held across the fetch as well as the assignment: two tabs opening
+	// /settings at once should make one request, not two, and the second should
+	// see the first one's answer.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
 	if len(a.catalog) > 0 && time.Since(a.fetchedAt) < 5*time.Minute {
 		return a.catalog
 	}
@@ -306,8 +338,7 @@ func (a *ACEStep) download(ctx context.Context, res *aceResult, requestedSec flo
 	}
 	a.authorise(req)
 
-	// No timeout on the byte stream: generated audio can be tens of megabytes.
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := streamClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

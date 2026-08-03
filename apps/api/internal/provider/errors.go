@@ -80,6 +80,11 @@ func HintForMessage(msg string) string {
 	if h := hintForAudioProblem(msg); h != "" {
 		return h
 	}
+	// Lyra's own storage, not the provider's. Falling through to "we kept the
+	// provider's exact message" would blame them for the server's full disk.
+	if h := hintForStorage(msg); h != "" {
+		return h
+	}
 	if code := codeInText(msg); code != "" {
 		if h := hintForCode(code); h != "" {
 			return h
@@ -91,6 +96,22 @@ func HintForMessage(msg string) string {
 		}
 	}
 	return hintForText(msg)
+}
+
+// hintForStorage covers failures writing the finished audio, which are the
+// server's own and are almost always the disk.
+func hintForStorage(msg string) string {
+	switch {
+	case strings.Contains(msg, "no space left on device"):
+		return "The server's disk is full, so the audio could not be saved. " +
+			"Free some space or prune unkept takes; the model was called and " +
+			"billed before this happened."
+	case strings.Contains(msg, "could not store the audio"):
+		return "The audio was generated but could not be saved. This is the " +
+			"server's storage, not the provider — check the disk or the S3 " +
+			"credentials."
+	}
+	return ""
 }
 
 // hintForAudioProblem covers the assertions Lyra makes about output itself,
