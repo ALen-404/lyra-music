@@ -1,0 +1,13 @@
+-- A name for a take.
+--
+-- Deliberately not built until now: the roadmap argued the prompt that produced
+-- a take is its natural title, and a rename field was surface without a
+-- demonstrated need. The demonstrated need is volume. One press of Generate
+-- makes up to eight takes that share a prompt exactly, so a library of a
+-- hundred is a wall of the same ninety-character string, and the only thing
+-- distinguishing two rows is a seed nobody can pronounce.
+--
+-- Null rather than empty: "never named" and "named, then cleared" are the same
+-- thing to a reader, and one representation avoids every caller having to check
+-- for both.
+alter table generations add column if not exists name text;

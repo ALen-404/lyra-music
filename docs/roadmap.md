@@ -238,9 +238,19 @@ promise of stems.
   something. Needs the field name and transport its REST server actually accepts
   for an audio input, which is the thing nobody has confirmed. Until then the
   provider refuses the verbs rather than fabricating a derivation.
-- **Rename and auto-titles** — deliberately not built. The run header already
-  shows the prompt that produced the takes, which is the natural title; a rename
-  field is surface without a demonstrated need. Revisit if anyone asks.
+- ~~**Rename and auto-titles** — deliberately not built.~~ ✅ **Renaming
+  shipped.** The argument was that the prompt is a take's natural title and a
+  rename field was surface without a demonstrated need. The demonstrated need is
+  volume: one press makes up to eight takes sharing a prompt *exactly*, so a
+  library of a hundred is one ninety-character string printed a hundred times,
+  with the only differences in a small grey line underneath. Filling a library
+  with real content and looking at it is what showed this; checking that a
+  feature works never would have.
+
+  A take can be named in place. The list groups by run, so the prompt is printed
+  once per press and the takes under it lead with what differs. **Auto-titles
+  stay cut** — that was a separate argument about asking a model to name things,
+  and nothing here changes it.
 - **Server-side waveform peaks.** Peaks are decoded in the browser today, so any
   environment without WebAudio decode shows an empty player rather than saying
   why — including headless Chrome, which is what stands between this repo and a

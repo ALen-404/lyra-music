@@ -22,6 +22,7 @@ import { useStore } from "@/lib/store";
 import { useToast } from "@/components/shell/Toasts";
 import { Sig } from "@/components/Sig";
 import { Waveform } from "@/components/Waveform";
+import { Rename } from "@/components/Rename";
 import { TakeRow } from "@/components/TakeRow";
 
 /** A meta value as one line. Nested objects get their own key list. */
@@ -55,7 +56,7 @@ type Tab = (typeof TABS)[number];
  */
 export default function TakePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { takeById, modelOf, childrenOf, runById, queue, toggleFavourite, remove, stop, loading, fetchTake } =
+  const { takeById, modelOf, childrenOf, runById, queue, toggleFavourite, remove, rename, stop, loading, fetchTake } =
     useStore();
   const { play, current, playing, time, seek } = usePlayer();
   const toast = useToast();
@@ -212,7 +213,26 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
       <div className="flex flex-wrap items-start gap-5">
         <Sig seed={take.seed} size={132} className="rounded-4" />
         <div className="min-w-[260px] flex-1">
-          <h1 className="title pick" tabIndex={-1}>{take.prompt || "untitled"}</h1>
+          {/* The prompt titles a run; up to eight takes share it exactly. A
+              take gets a name of its own the moment anyone wants to tell two
+              of them apart. */}
+          <h1 className="title" tabIndex={-1}>
+            <Rename
+              value={take.name ?? ""}
+              placeholder={take.prompt || "untitled"}
+              onSave={(name) =>
+                rename(take.id, name)
+                  .then(() => toast.ok(name.trim() ? `Renamed to “${name.trim()}”.` : "Name cleared."))
+                  .catch((err) => toast.bad(err instanceof Error ? err.message : "rename failed"))
+              }
+              className="text-[1.25rem] leading-tight font-[560] tracking-[-0.02em]"
+            />
+          </h1>
+          {take.name && (
+            <p className="pick mt-1 max-w-prose text-[0.78125rem] leading-relaxed text-ink3">
+              {take.prompt}
+            </p>
+          )}
           <p className="sub tnum font-mono">
             seed {take.seed ?? "—"} · {take.model} · {take.provider}
             {take.durationSec ? ` · ${Math.round(take.durationSec)}s` : ""}

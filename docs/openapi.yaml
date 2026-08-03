@@ -336,6 +336,32 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Generation" }
 
+  /api/generations/{id}/name:
+    post:
+      tags: [library]
+      summary: Rename a take
+      description: An empty or whitespace-only name clears it. Names are capped at 120 characters.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: The renamed take
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Generation" }
+        "404": { description: No such take }
+
   /api/generations/cancel:
     post:
       tags: [generation]
@@ -558,6 +584,13 @@ components:
       type: object
       properties:
         id: { type: string, format: uuid }
+        name:
+          type: string
+          description: |
+            What a person called this take. Absent until they do.
+
+            One press of Generate makes up to eight takes sharing a prompt
+            exactly, so the prompt titles a run rather than a take.
         prompt: { type: string }
         lyrics: { type: string }
         provider: { type: string }

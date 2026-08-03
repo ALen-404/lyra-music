@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,8 +35,12 @@ const (
 )
 
 type Generation struct {
-	ID          uuid.UUID       `json:"id"`
-	ProjectID   *uuid.UUID      `json:"projectId,omitempty"`
+	ID        uuid.UUID  `json:"id"`
+	ProjectID *uuid.UUID `json:"projectId,omitempty"`
+	// Name is what a person called this take. Null until they do — a library of
+	// eight takes from one press shares its prompt exactly, so the prompt is a
+	// title for a run and not for a take.
+	Name        *string         `json:"name,omitempty"`
 	Prompt      string          `json:"prompt"`
 	Lyrics      string          `json:"lyrics"`
 	Provider    string          `json:"provider"`
@@ -82,7 +87,7 @@ type Generation struct {
 	UpdatedAt     time.Time  `json:"updatedAt"`
 }
 
-const generationCols = `id, project_id, prompt, lyrics, provider, model, params,
+const generationCols = `id, project_id, name, prompt, lyrics, provider, model, params,
 	status, progress, message, error, audio_key, duration_sec, attempt,
 	seed, parent_id, batch_id, meta, quality_retries, cost_estimate_usd,
 	favourite, task, source_id, range_start_sec, range_end_sec,
@@ -90,7 +95,7 @@ const generationCols = `id, project_id, prompt, lyrics, provider, model, params,
 
 func scanGeneration(row pgx.Row) (*Generation, error) {
 	var g Generation
-	err := row.Scan(&g.ID, &g.ProjectID, &g.Prompt, &g.Lyrics, &g.Provider, &g.Model,
+	err := row.Scan(&g.ID, &g.ProjectID, &g.Name, &g.Prompt, &g.Lyrics, &g.Provider, &g.Model,
 		&g.Params, &g.Status, &g.Progress, &g.Message, &g.Error, &g.AudioKey,
 		&g.DurationSec, &g.Attempt, &g.Seed, &g.ParentID, &g.BatchID, &g.Meta,
 		&g.QualityRetries, &g.CostEstimateUSD, &g.Favourite,
@@ -452,6 +457,25 @@ func clampError(cause error) string {
 	}
 	return msg[:limit] + "\n…(truncated: the upstream response was " +
 		fmt.Sprint(len(msg)) + " bytes)"
+}
+
+// SetName renames a take, or clears the name when given nothing but spaces.
+//
+// Empty is stored as null: "never named" and "named, then cleared" are the same
+// thing to a reader, and one representation saves every caller from checking
+// for both.
+func (s *Store) SetName(ctx context.Context, id uuid.UUID, name string) (*Generation, error) {
+	trimmed := strings.TrimSpace(name)
+	var value *string
+	if trimmed != "" {
+		if len([]rune(trimmed)) > 120 {
+			trimmed = string([]rune(trimmed)[:120])
+		}
+		value = &trimmed
+	}
+	return scanGeneration(s.Pool.QueryRow(ctx,
+		`update generations set name = $2, updated_at = now() where id = $1
+		 returning `+generationCols, id, value))
 }
 
 // CancelGenerations stops takes that have not finished, and reports how many it

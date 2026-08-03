@@ -40,6 +40,14 @@ export type GenerationStatus =
 export interface Generation {
   id: string;
   projectId?: string;
+  /**
+   * What a person called this take. Absent until they do.
+   *
+   * One press of Generate makes up to eight takes sharing a prompt exactly, so
+   * the prompt titles a run and not a take — which is why a library of a
+   * hundred reads as one string repeated.
+   */
+  name?: string;
   prompt: string;
   lyrics: string;
   provider: string;
@@ -216,6 +224,16 @@ export interface Library {
 }
 
 export const getLibrary = () => request<Library>("/api/library");
+
+/** Renames a take. An empty name clears it. */
+export const setName = (id: string, name: string) =>
+  request<Generation>(`/api/generations/${id}/name`, {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+
+/** What to call a take on screen: its name if it has one, else its prompt. */
+export const titleOf = (g: Generation) => g.name?.trim() || g.prompt || "untitled";
 
 export const setFavourite = (id: string, favourite: boolean) =>
   request<Generation>(`/api/generations/${id}/favourite`, {
