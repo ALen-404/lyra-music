@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
+import { trapFocus } from "@/lib/focus";
 import { useStore } from "@/lib/store";
 import { PasswordGate } from "@/components/PasswordGate";
 import { Offline } from "./Offline";
@@ -33,6 +34,39 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
   const [palette, setPalette] = useState(false);
   const [sheet, setSheet] = useState(false);
+  const drawerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setNavOpen(false);
+    window.addEventListener("keydown", onKey);
+    const release = trapFocus(drawerRef.current);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      release();
+    };
+  }, [navOpen]);
+
+  /*
+   * Focus the new page's heading after a client-side navigation.
+   *
+   * Every route already carries `tabIndex={-1}` on its h1 — the intent was
+   * always this — and nothing ever called focus(), so a screen-reader user who
+   * pressed Generate had no idea the run page had loaded, and a keyboard user
+   * kept a focus ring on an element that no longer existed.
+   *
+   * Skipped on first paint: the browser's own initial focus is correct, and
+   * stealing it would move a returning user away from wherever they were.
+   */
+  const firstPaint = useRef(true);
+  useEffect(() => {
+    if (firstPaint.current) {
+      firstPaint.current = false;
+      return;
+    }
+    const heading = document.querySelector<HTMLElement>('main h1[tabindex="-1"]');
+    heading?.focus({ preventScroll: true });
+  }, [path]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -44,8 +78,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
       // An unmodified letter is only a shortcut when it is not a character
       // someone is trying to type.
       if (e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+      if (palette || sheet || navOpen) return;
       if (e.key === "?") { e.preventDefault(); setSheet((v) => !v); return; }
-      const to = { c: "/", l: "/library", n: "/lineage" }[e.key.toLowerCase()];
+      // "," was advertised beside Settings in the rail and mapped nowhere, so
+      // pressing it read as the app dropping keystrokes.
+      const to = { c: "/", l: "/library", n: "/lineage", ",": "/settings" }[e.key.toLowerCase()];
       if (to) { e.preventDefault(); router.push(to); }
     };
     window.addEventListener("keydown", onKey);
@@ -69,7 +106,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </aside>
 
         {navOpen && (
-          <div className="fixed inset-0 z-40 md:hidden">
+          <div
+            className="fixed inset-0 z-40 md:hidden"
+            role="dialog" aria-modal="true" aria-label="Navigation"
+            ref={drawerRef}
+          >
             <button type="button" aria-label="Close navigation"
                     onClick={() => setNavOpen(false)}
                     className="absolute inset-0 bg-s0/70" />

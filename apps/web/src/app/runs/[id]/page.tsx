@@ -113,7 +113,10 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
         <div>
           <Link href="/" className="btn btn-ghost mb-1.5"><ArrowLeft size={14} /> Create</Link>
           <h1 className="title" tabIndex={-1}>Run</h1>
-          <p className="sub">
+          {/* Polite, and only the sentence that changes: a screen-reader user
+              who pressed Generate had no way to learn the takes had landed
+              short of re-reading the page. */}
+          <p className="sub" aria-live="polite">
             {inflight
               ? `${done} of ${takes.length} landed`
               : `${done} of ${takes.length} succeeded` +
@@ -304,7 +307,7 @@ function Slot({ take, index }: { take: Generation; index: number }) {
         <div className="flex items-center gap-3">
           <Sig seed={take.seed} size={48} className="opacity-25 grayscale" />
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-[0.6875rem] text-ink4">seed {take.seed ?? "—"}</p>
+            <p className="font-mono text-[0.6875rem] text-ink3">seed {take.seed ?? "—"}</p>
             <p className="mt-1 font-mono text-[0.71875rem] text-ink3">
               stopped before it ran
             </p>
@@ -323,11 +326,18 @@ function Slot({ take, index }: { take: Generation; index: number }) {
         <div className="flex items-center gap-3">
           <Sig seed={take.seed} size={48} className="opacity-25 grayscale-[0.7] transition-[opacity,filter] duration-[var(--m-4)] ease-[var(--ease-out)]" />
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-[0.6875rem] text-ink4">seed {take.seed ?? "—"}</p>
+            <p className="font-mono text-[0.6875rem] text-ink3">seed {take.seed ?? "—"}</p>
             <p className="mt-1 font-mono text-[0.71875rem] text-ink2">
               {take.message || take.status}
             </p>
-            <div className="track mt-2">
+            <div
+              className="track mt-2"
+              role="progressbar"
+              aria-label={`Take ${index + 1}`}
+              aria-valuenow={Math.round((take.progress || 0) * 100)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
               <i style={{ transform: `scaleX(${take.progress || 0.02})` }} />
             </div>
           </div>
@@ -350,7 +360,7 @@ function Slot({ take, index }: { take: Generation; index: number }) {
         <div className="min-w-0 flex-1">
           <Link
             href={`/takes/${take.id}`}
-            className="font-mono text-[0.6875rem] text-ink4 before:absolute before:inset-0 before:content-[''] hover:text-ink2"
+            className="font-mono text-[0.6875rem] text-ink3 before:absolute before:inset-0 before:content-[''] hover:text-ink2"
           >
             take {index + 1} · seed {take.seed ?? "—"}
           </Link>
@@ -358,7 +368,7 @@ function Slot({ take, index }: { take: Generation; index: number }) {
         </div>
       </div>
       {detected && (
-        <p className="mt-2.5 font-mono text-[0.65rem] text-ink4">
+        <p className="mt-2.5 font-mono text-[0.65rem] text-ink3">
           reported{" "}
           {[detected.bpm && `${detected.bpm} BPM`, detected.keyScale, detected.timeSignature]
             .filter(Boolean)

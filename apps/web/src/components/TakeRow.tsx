@@ -41,7 +41,7 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
       className="row relative isolate"
       style={{ gridTemplateColumns: "26px 40px 1fr auto" }}
     >
-      <span className={`text-center font-mono text-[0.6875rem] ${active ? "text-accent" : "text-ink4"}`}>
+      <span className={`text-center font-mono text-[0.6875rem] ${active ? "text-accent" : "text-ink3"}`}>
         {active && playing ? (
           <span className="eq" aria-label="playing"><i /><i /><i /></span>
         ) : (
@@ -65,7 +65,7 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
         >
           {take.prompt || "untitled"}
         </Link>
-        <span className="mt-px block truncate font-mono text-[0.65rem] text-ink4">
+        <span className="mt-px block truncate font-mono text-[0.65rem] text-ink3">
           {failed
             ? (take.error ?? "failed")
             : stopped
@@ -76,7 +76,7 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
         </span>
       </span>
 
-      <span className="z-10 flex items-center gap-2.5 font-mono text-[0.65rem] text-ink4">
+      <span className="z-10 flex items-center gap-2.5 font-mono text-[0.65rem] text-ink3">
         {take.task !== "generate" && <span className="text-src">{take.task}</span>}
         {take.durationSec ? <span className="tnum">{Math.round(take.durationSec)}s</span> : null}
         <span className="hidden sm:inline">{ago(take.createdAt)}</span>
@@ -132,7 +132,7 @@ export function TakeTile({ take }: { take: Generation }) {
         {take.prompt || "untitled"}
       </Link>
       <Bars seed={take.seed} count={24} height={16} />
-      <span className="font-mono text-[0.625rem] text-ink4">seed {take.seed ?? "—"}</span>
+      <span className="font-mono text-[0.625rem] text-ink3">seed {take.seed ?? "—"}</span>
     </div>
   );
 }

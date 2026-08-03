@@ -59,6 +59,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @lyra/web typecheck
+      # ink4 spent a release at 1.87:1 while carrying the seed on every row.
+      # This is a two-line change anybody might make, so it is checked.
+      - run: pnpm --filter @lyra/web contrast
       - run: pnpm --filter @lyra/web build
 
   # `docker compose config -q` only parses YAML. The images this publishes are

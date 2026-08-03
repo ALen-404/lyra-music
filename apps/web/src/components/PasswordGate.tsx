@@ -59,7 +59,7 @@ export function PasswordGate({ onUnlocked }: { onUnlocked: () => void }) {
         </button>
       </form>
 
-      <p className="mt-6 font-mono text-[0.6875rem] text-ink4">
+      <p className="mt-6 font-mono text-[0.6875rem] text-ink3">
         set by LYRA_ACCESS_PASSWORD on the server
       </p>
     </main>

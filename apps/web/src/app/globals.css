@@ -15,10 +15,25 @@
   --color-s3: #1c1c1f;
   --color-s4: #232327;
 
+  /*
+   * Four levels, but only three of them are for text.
+   *
+   * A four-step grey ramp on near-black where the bottom two must both clear
+   * WCAG AA is a ramp with a step too many: measured against s0, ink3 was
+   * 3.3:1 and ink4 was 1.87:1 — and ink4 carried the seed on every row, the
+   * field names in every recipe, the transport's timecode and every
+   * placeholder. The one piece of information this product exists to preserve
+   * was the least legible thing on the screen.
+   *
+   * So ink4 is decoration now — separators, an idle dot, a disabled mark — and
+   * every piece of text that used it moved up to ink3. Ratios on s0/s1/s2/s3:
+   * ink 16.9/16.3/15.6/14.5, ink2 7.1/6.8/6.5/6.1, ink3 5.3/5.1/4.9/4.5.
+   * apps/web/scripts/contrast.mjs asserts it, and CI runs it.
+   */
   --color-ink: #ededef;
   --color-ink2: #9a9aa2;
-  --color-ink3: #62626a;
-  --color-ink4: #3e3e45;
+  --color-ink3: #83838d;
+  --color-ink4: #62626a;
 
   /* Reserved. Not for chrome, not for borders — the primary action, what is
      currently playing, and progress. Nothing else. */
@@ -207,13 +222,21 @@ body {
     transform: translateX(100%);
   }
 }
-:root[data-motion="reduced"] .shimmer::after {
+:root[data-motion="reduced"] .shimmer::after,
+:root[data-motion="reduced"] .animate-pulse,
+:root[data-motion="reduced"] .dot[data-tone="checking"] {
   animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root[data-motion="system"] .shimmer::after,
-  :root[data-motion="system"] .stagger > * {
+  :root[data-motion="system"] .stagger > *,
+  /* Tailwind's own animation and the credential-check dot were missed, so a
+     user who asked for less motion still got three pulsing skeleton rows on
+     every library load and an indefinitely pulsing dot on Settings — while
+     that page promised "everything else drops to a crossfade". */
+  :root[data-motion="system"] .animate-pulse,
+  :root[data-motion="system"] .dot[data-tone="checking"] {
     animation: none;
   }
 }
@@ -343,7 +366,7 @@ body {
     transition: border-color var(--m-1) var(--ease-out);
   }
   .field::placeholder {
-    color: var(--color-ink4);
+    color: var(--color-ink3);
   }
   .field:hover {
     border-color: rgba(255, 255, 255, 0.42);
@@ -409,7 +432,7 @@ body {
     font-variant-numeric: tabular-nums;
   }
   .kv dt {
-    color: var(--color-ink4);
+    color: var(--color-ink3);
   }
   .kv dd {
     color: var(--color-ink2);
@@ -425,7 +448,7 @@ body {
     padding: 0 4px;
     border: 1px solid var(--hairline);
     border-radius: var(--radius-1);
-    color: var(--color-ink4);
+    color: var(--color-ink3);
   }
 
   .tabs {
@@ -508,7 +531,9 @@ body {
   }
   .wave i {
     flex: 1;
-    background: #4a4a52;
+    /* Non-text UI, so 3:1 rather than 4.5:1 — but it was 2.2:1, which is
+       below even that. This is the shape of the take; it has to be visible. */
+    background: #676771;
     border-radius: 1px;
   }
   .wave i[data-on="true"] {

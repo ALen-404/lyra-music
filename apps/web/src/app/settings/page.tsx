@@ -74,7 +74,7 @@ export default function SettingsPage() {
                 <span className="dot" data-tone={tone} />
                 <div className="min-w-0 flex-1">
                   <p className="text-[0.8125rem]">{entry.provider}</p>
-                  <p className="mt-px font-mono text-[0.65rem] text-ink4">
+                  <p className="mt-px font-mono text-[0.65rem] text-ink3">
                     {entry.models.map((m) => m.id).join(", ")}
                   </p>
                 </div>
@@ -174,7 +174,7 @@ export default function SettingsPage() {
             ? "This instance requires a password."
             : "This instance is open to anyone who can reach it."}
         </p>
-        <p className="mt-1.5 font-mono text-[0.65rem] text-ink4">
+        <p className="mt-1.5 font-mono text-[0.65rem] text-ink3">
           set LYRA_ACCESS_PASSWORD on the server to change this
         </p>
         <button type="button" className="btn btn-sm mt-3" onClick={reload}>

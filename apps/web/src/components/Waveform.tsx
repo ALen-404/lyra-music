@@ -66,7 +66,7 @@ export function Waveform({
         height: 48,
         // Unplayed audio is a neutral so it stays legible without competing;
         // the accent is reserved for how far you have listened.
-        waveColor: "#4a4a52",
+        waveColor: "#676771",
         progressColor: tone === "src" ? "#4fc3a9" : "#7c5cff",
         cursorWidth: 0,
         barWidth: 2,
