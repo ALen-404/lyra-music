@@ -147,7 +147,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           </dl>
         </div>
 
-        <div className="stagger grid gap-3 sm:grid-cols-2">
+        <div className="stagger grid content-start gap-3 sm:grid-cols-2">
           {takes.map((t, i) => (
             <Slot key={t.id} take={t} index={i} />
           ))}

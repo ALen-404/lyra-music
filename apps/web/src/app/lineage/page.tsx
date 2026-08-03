@@ -58,7 +58,7 @@ export default function LineagePage() {
   const { takes, loading } = useStore();
   const { play, current, playing } = usePlayer();
 
-  const { nodes, height, width } = useMemo(() => {
+  const { nodes, height, width, alone } = useMemo(() => {
     const byParent = new Map<string, Generation[]>();
     const ids = new Set(takes.map((t) => t.id));
     const roots: Generation[] = [];
@@ -75,9 +75,12 @@ export default function LineagePage() {
       }
     }
 
-    const { nodes, height } = layout(roots, (id) => byParent.get(id) ?? []);
+    // A take nothing came out of has no lineage, and drawing it here would
+    // make this screen a worse copy of the library. They are counted instead.
+    const families = roots.filter((r) => (byParent.get(r.id) ?? []).length > 0);
+    const { nodes, height } = layout(families, (id) => byParent.get(id) ?? []);
     const width = Math.max(...nodes.map((n) => n.x), 0) + COL;
-    return { nodes, height, width };
+    return { nodes, height, width, alone: roots.length - families.length };
   }, [takes]);
 
   return (
@@ -95,8 +98,12 @@ export default function LineagePage() {
           <Empty
             icon={<GitBranch size={20} />}
             title="No lineage yet"
-            body="Roll a take again, or extend one, and the descendant shows up here joined to its source."
-            action={<Link href="/" className="btn btn-sm">Create something</Link>}
+            body={
+              alone > 0
+                ? `${alone} take${alone === 1 ? " has" : "s have"} nothing rolled from ${alone === 1 ? "it" : "them"} yet. Roll one again, or extend it, and the descendant shows up here joined to its source.`
+                : "Roll a take again, or extend one, and the descendant shows up here joined to its source."
+            }
+            action={<Link href="/library" className="btn btn-sm">Open the library</Link>}
           />
         </div>
       ) : (
@@ -156,6 +163,15 @@ export default function LineagePage() {
               );
             })}
           </div>
+
+          {alone > 0 && (
+            <p className="mt-4 font-mono text-[0.65rem] text-ink4">
+              {alone} take{alone === 1 ? "" : "s"} with no descendants{" "}
+              <Link href="/library" className="text-ink3 underline underline-offset-2 hover:text-ink2">
+                are in the library
+              </Link>
+            </p>
+          )}
         </div>
       )}
     </div>
