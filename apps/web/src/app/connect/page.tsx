@@ -28,8 +28,8 @@ const OPTIONS = [
   {
     id: "replicate",
     name: "Replicate",
-    truth: "about $0.012 per take · billed to your account · no GPU",
-    env: "LYRA_REPLICATE_TOKEN=r8_…",
+    truth: "billed to your account per run · no GPU · price shown before you press generate",
+    env: "REPLICATE_API_TOKEN=r8_…",
     note: "Get a token at replicate.com/account/api-tokens. Lyra never proxies it anywhere else.",
   },
   {

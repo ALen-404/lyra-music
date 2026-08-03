@@ -216,30 +216,70 @@ func slugify(s string) string {
 	return strings.Trim(b.String(), "-")
 }
 
+// requestedSeconds is what was asked for, which the params blob keeps because
+// the stored duration_sec is what the provider actually produced.
+func requestedSeconds(g *store.Generation) *float64 {
+	var p struct {
+		DurationSec float64 `json:"durationSec"`
+	}
+	if err := json.Unmarshal(g.Params, &p); err == nil && p.DurationSec > 0 {
+		return &p.DurationSec
+	}
+	// A take that failed before the provider answered has no produced duration
+	// either; nil is the honest value, not zero.
+	return g.DurationSec
+}
+
 func writeSidecar(zw *zip.Writer, name string, g *store.Generation) error {
 	f, err := zw.Create(name)
 	if err != nil {
 		return err
 	}
 
+	// The recipe carries every field POST /api/generations takes, so this file
+	// is enough to re-issue the request that made the take. It used to omit
+	// task, sourceId and the repaint range — so a repaint exported as an
+	// ordinary generation, and replaying it produced a from-scratch take rather
+	// than the eight seconds it actually replaced. Migration 0006 exists to
+	// record exactly what was missing here.
+	recipe := map[string]any{
+		"prompt":      g.Prompt,
+		"lyrics":      g.Lyrics,
+		"provider":    g.Provider,
+		"model":       g.Model,
+		"seed":        g.Seed,
+		"durationSec": requestedSeconds(g),
+		"task":        g.Task,
+		"params":      json.RawMessage(g.Params),
+	}
+	if g.RangeStartSec != nil {
+		recipe["rangeStartSec"] = *g.RangeStartSec
+	}
+	if g.RangeEndSec != nil {
+		recipe["rangeEndSec"] = *g.RangeEndSec
+	}
+
 	sidecar := map[string]any{
 		"id":        g.ID,
 		"createdAt": g.CreatedAt.Format(time.RFC3339),
 		"status":    g.Status,
-		"recipe": map[string]any{
-			"prompt":   g.Prompt,
-			"lyrics":   g.Lyrics,
-			"provider": g.Provider,
-			"model":    g.Model,
-			"seed":     g.Seed,
-			"params":   json.RawMessage(g.Params),
-		},
+		"recipe":    recipe,
 		// What the provider said it actually did, which is the half nobody else
 		// keeps and the reason this file exists at all.
 		"reported": json.RawMessage(g.Meta),
 		"lineage": map[string]any{
-			"batchId":  g.BatchID,
+			"batchId": g.BatchID,
+			// Two different relationships: rolled from, and made out of. Only
+			// the second means the source's audio was an input, and dropping it
+			// left an archive that could not say a file was derived at all.
 			"parentId": g.ParentID,
+			"sourceId": g.SourceID,
+		},
+		"produced": map[string]any{
+			"durationSec":     g.DurationSec,
+			"costEstimateUsd": g.CostEstimateUSD,
+			"qualityRetries":  g.QualityRetries,
+			"favourite":       g.Favourite,
 		},
 		"exportedBy": "lyra",
 	}

@@ -105,11 +105,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
               ? `${done} of ${takes.length} landed`
               : `${done} of ${takes.length} succeeded${failed ? ` — ${failed} seed${failed > 1 ? "s" : ""} failed` : ""}`}
             {" · "}
-            {model?.costPerRunUsd
-              ? `$${(model.costPerRunUsd * takes.length).toFixed(3)}`
-              : model?.costPerRunUsd === 0
-                ? "free"
-                : "cost unknown"}
+            {spent(takes)}
           </p>
         </div>
 
@@ -171,9 +167,33 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   );
 }
 
-/** What the provider says it actually sent the model, when it says anything. */
+/**
+ * What this run cost, from what each take recorded at the time.
+ *
+ * Not from the catalogue: migration 0004 stores the price per take precisely so
+ * that an operator overriding LYRA_REPLICATE_MODELS, or Replicate moving its
+ * list price, cannot silently restate what last month cost.
+ */
+function spent(takes: Generation[]): string {
+  const priced = takes.filter((t) => t.costEstimateUsd !== undefined);
+  if (priced.length === 0) return "cost unknown";
+  const total = priced.reduce((n, t) => n + (t.costEstimateUsd ?? 0), 0);
+  const unknown = takes.length - priced.length;
+  if (total === 0 && unknown === 0) return "free";
+  return `$${total.toFixed(3)}${unknown > 0 ? ` + ${unknown} unpriced` : ""}`;
+}
+
+/**
+ * What the provider says it actually sent the model, when it says anything.
+ *
+ * The key is `resolvedPrompt` — what ACE-Step's provider writes, what
+ * docs/providers.md and openapi.yaml both document. This read `rewrittenPrompt`
+ * and fell back to `prompt`, neither of which any provider has ever written, so
+ * the row could not render. On the screen whose whole subject is the difference
+ * between what you asked for and what ran.
+ */
 function rewritten(t: Generation): string | null {
-  const v = t.meta?.rewrittenPrompt ?? t.meta?.prompt;
+  const v = t.meta?.resolvedPrompt;
   return typeof v === "string" && v && v !== t.prompt ? v : null;
 }
 
