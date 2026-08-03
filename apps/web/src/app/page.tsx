@@ -8,6 +8,7 @@ import { estimateLyricsSeconds, recipeOf, type Preset } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
 import { firstRunSeen } from "@/lib/firstRun";
+import { Import } from "@/components/Import";
 import { Sig } from "@/components/Sig";
 import { Suspense } from "react";
 import { ago } from "@/components/TakeRow";
@@ -200,7 +201,7 @@ function Create() {
             mysteriously full. */}
         {from && (
           <div className="mt-3 flex flex-wrap items-center gap-2.5 rounded-3 border border-[var(--hairline)] bg-s1 px-3 py-2 text-[0.78125rem] text-ink2">
-            <Sig seed={takeById(from)?.seed} size={22} />
+            <Sig seed={takeById(from)?.seed} from={from} size={22} />
             <span>
               Starting from a take you already have — change what you want and
               generate.
@@ -351,6 +352,13 @@ function Create() {
           </button>
         </div>
 
+        {/* The other way in. Someone whose audio already exists should not
+            have to describe it into being first. */}
+        <div className="sec">
+          <span className="label">or start from audio you have</span>
+          <Import className="ml-auto w-auto" />
+        </div>
+
         <div className="sec">
           <span className="label">last run</span>
           <Link href="/library" className="font-mono text-[0.65rem] text-ink3 hover:text-ink2">
@@ -364,7 +372,7 @@ function Create() {
             className="row"
             style={{ gridTemplateColumns: "40px 1fr auto" }}
           >
-            <Sig seed={last.takes[0]?.seed} size={40} />
+            <Sig seed={last.takes[0]?.seed} from={last.takes[0]?.id} size={40} />
             <span className="min-w-0">
               <span className="block truncate text-[0.8125rem]">{last.prompt}</span>
               <span className="mt-px block font-mono text-[0.65rem] text-ink3">

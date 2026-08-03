@@ -7,6 +7,7 @@ import { usePlayer } from "@/lib/player";
 import { useStore, type Run } from "@/lib/store";
 import { useToast } from "@/components/shell/Toasts";
 import { Empty, RowSkeleton } from "@/components/Empty";
+import { Import } from "@/components/Import";
 import { RunGroup } from "@/components/RunGroup";
 import { TakeTile } from "@/components/TakeRow";
 
@@ -125,6 +126,7 @@ export default function LibraryPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
+          <Import />
           <button
             type="button" className="btn btn-sm" disabled={shown.length === 0}
             onClick={() =>

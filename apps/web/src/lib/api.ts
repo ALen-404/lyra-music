@@ -400,6 +400,36 @@ export const getGeneration = (id: string) =>
  * by take id cannot resolve a run outside the loaded window, which is what this
  * is for.
  */
+/**
+ * Records a file the user brought as a take.
+ *
+ * A take rather than a new kind of object, so every verb that already works on
+ * one works on this: extend it, redo a part of it, cover it, compare it against
+ * something generated, export it with its measurements. The record says
+ * provider "import" and carries no seed, because nothing was rolled.
+ */
+export async function importAudio(file: File, name?: string): Promise<Generation> {
+  const form = new FormData();
+  form.append("file", file);
+  if (name) form.append("name", name);
+
+  const res = await fetch(`${API_URL}/api/generations/import`, {
+    method: "POST",
+    credentials: "include",
+    // No Content-Type: the browser has to set the multipart boundary itself.
+    body: form,
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) {
+    const detail = await res
+      .json()
+      .then((b: { error?: string }) => b.error)
+      .catch(() => null);
+    throw new Error(detail ?? `${res.status} ${res.statusText}`);
+  }
+  return res.json() as Promise<Generation>;
+}
+
 export const getBatch = (batchId: string) =>
   request<Generation[]>(`/api/generations?batchId=${encodeURIComponent(batchId)}`);
 

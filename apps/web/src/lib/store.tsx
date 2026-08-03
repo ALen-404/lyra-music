@@ -19,6 +19,7 @@ import {
   getPresets,
   getBatch,
   getGeneration,
+  importAudio,
   getUsage,
   isTerminal,
   listGenerations,
@@ -79,6 +80,8 @@ interface Store {
   remove: (id: string) => Promise<void>;
   /** Renames a take. An empty name clears it. */
   rename: (id: string, name: string) => Promise<void>;
+  /** Records a file the user brought as a take, and returns it. */
+  importFile: (file: File, name?: string) => Promise<Generation>;
   /** Stops unfinished takes. Pass a run's id to stop the whole run. */
   stop: (what: { ids?: string[]; runId?: string }) => Promise<number>;
   prune: () => Promise<void>;
@@ -403,6 +406,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return canceled;
   }, []);
 
+  const importFile = useCallback(async (file: File, name?: string) => {
+    const take = await importAudio(file, name);
+    setTakes((prev) => [take, ...prev]);
+    void getLibrary().then(setLibrary).catch(() => {});
+    return take;
+  }, []);
+
   const rename = useCallback(async (id: string, name: string) => {
     const updated = await apiSetName(id, name);
     setTakes((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
@@ -440,13 +450,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toggleFavourite,
       remove,
       rename,
+      importFile,
       stop,
       prune,
       reload: () => setNonce((n) => n + 1),
       unlock: () => { setLocked(false); setLoading(true); setNonce((n) => n + 1); },
     };
   }, [loading, locked, error, catalog, takes, presets, usage, library,
-    hasMore, loadingMore, loadMore, fetchTake, fetchRun, queue, toggleFavourite, remove, rename, stop, prune]);
+    hasMore, loadingMore, loadMore, fetchTake, fetchRun, queue, toggleFavourite, remove, rename, importFile, stop, prune]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

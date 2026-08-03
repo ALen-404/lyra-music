@@ -149,7 +149,7 @@ export default function LineagePage() {
                     className="shrink-0 rounded-3"
                   >
                     <Sig
-                      seed={t.seed} size={40}
+                      seed={t.seed} from={t.id} size={40}
                       className={`${t.status === "succeeded" ? "" : "opacity-30 grayscale"} ${active ? "ring-2 ring-accent" : ""}`}
                     />
                   </button>

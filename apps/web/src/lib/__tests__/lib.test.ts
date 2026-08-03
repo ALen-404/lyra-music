@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { estimateLyricsSeconds, formatBytes, recipeOf, type Generation } from "../api";
-import { rng, barHeights } from "../signature";
+import { rng, barHeights, identity } from "../signature";
 import { toRuns } from "../store";
 
 /*
@@ -133,5 +133,26 @@ describe("recipeOf", () => {
     // Takes queued before params carried the requested length.
     expect(recipeOf(take({ params: {}, durationSec: 12 })).durationSec).toBe(12);
     expect(recipeOf(take({ params: {}, durationSec: undefined })).durationSec).toBe(15);
+  });
+});
+
+describe("identity", () => {
+  it("gives a stable mark to something that has no seed", () => {
+    // An imported take was never rolled. An empty grey square in a column of
+    // marks reads as a broken take rather than a brought-in one.
+    const id = "e8962088-33d5-4ae0-8af8-8c20c7c7a74f";
+    expect(identity(id)).toBe(identity(id));
+    expect(identity(id)).not.toBe(identity("a-different-take"));
+  });
+
+  it("stays inside the range a seed occupies", () => {
+    // The mark is drawn by the same code paths as a seed's, so the number has
+    // to look like one even though it is deliberately never called one.
+    for (const id of ["a", "", "e8962088-33d5-4ae0-8af8-8c20c7c7a74f", "x".repeat(200)]) {
+      const n = identity(id);
+      expect(Number.isInteger(n)).toBe(true);
+      expect(n).toBeGreaterThanOrEqual(0);
+      expect(n).toBeLessThan(2 ** 31);
+    }
   });
 });

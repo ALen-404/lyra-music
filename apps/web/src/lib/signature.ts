@@ -79,6 +79,24 @@ export function signature(seed: number, size: number): string {
 }
 
 /**
+ * A stable number for something that has no seed.
+ *
+ * An imported take was never rolled, so it has nothing to draw a mark from —
+ * and an empty grey square in a column of marks reads as a broken take rather
+ * than a brought-in one. Its id is stable and unique, so it can stand in for
+ * the seed as an *identity*. It is deliberately not called a seed anywhere the
+ * user can see: the mark says "this is that file", not "this is reproducible".
+ */
+export function identity(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h) % (1 << 31);
+}
+
+/**
  * Waveform bar heights, also from the seed, so a take's shape and its mark
  * agree with each other and with its audio.
  */

@@ -49,6 +49,7 @@ export function TakeRow({
   const ready = take.status === "succeeded";
   const failed = take.status === "failed";
   const stopped = take.status === "canceled";
+  const imported = take.provider === "import";
 
   return (
     <div
@@ -69,11 +70,11 @@ export function TakeRow({
 
       {ready ? (
         <SigPlay
-          seed={take.seed} size={40} active={active} playing={active && playing}
+          seed={take.seed} from={take.id} size={40} active={active} playing={active && playing}
           onClick={() => play(take)} label={`Play ${take.prompt}`}
         />
       ) : (
-        <Sig seed={take.seed} size={40} className={failed || stopped ? "opacity-30 grayscale" : "opacity-40"} />
+        <Sig seed={take.seed} from={take.id} size={40} className={failed || stopped ? "opacity-30 grayscale" : "opacity-40"} />
       )}
 
       <span className="min-w-0">
@@ -94,11 +95,15 @@ export function TakeRow({
               ? "stopped before it ran"
               : !ready
                 ? `${take.message || take.status} · ${Math.round(take.progress * 100)}%`
-                : inRun
-                  ? take.name
-                    ? `take ${(index ?? 0) + 1} · seed ${take.seed ?? "—"}`
-                    : take.model
-                  : `seed ${take.seed ?? "—"} · ${take.model}`}
+                : imported
+                  ? // Never "seed — · upload": that reads as a generated take
+                    // with a missing seed, which is the opposite of the truth.
+                    "you brought this"
+                  : inRun
+                    ? take.name
+                      ? `take ${(index ?? 0) + 1} · seed ${take.seed ?? "—"}`
+                      : take.model
+                    : `seed ${take.seed ?? "—"} · ${take.model}`}
         </span>
       </span>
 
@@ -143,7 +148,7 @@ export function TakeTile({ take }: { take: Generation }) {
             aria-label={`Play ${titleOf(take)}`}
             className="group relative z-10 block w-full"
           >
-            <Sig seed={take.seed} size={148} fill />
+            <Sig seed={take.seed} from={take.id} size={148} fill />
             <span
               data-on={active}
               className="absolute inset-0 grid place-items-center rounded-3 bg-[rgba(6,6,8,0.45)] text-[0.6875rem] font-mono text-white opacity-0 transition-opacity duration-[var(--m-1)] ease-[var(--ease-out)] group-hover:opacity-100 group-hover:duration-[var(--m-0)] data-[on=true]:opacity-100"
@@ -152,7 +157,7 @@ export function TakeTile({ take }: { take: Generation }) {
             </span>
           </button>
         ) : (
-          <Sig seed={take.seed} size={148} fill className="opacity-40" />
+          <Sig seed={take.seed} from={take.id} size={148} fill className="opacity-40" />
         )}
       </div>
 
@@ -166,7 +171,7 @@ export function TakeTile({ take }: { take: Generation }) {
           one where you could not act on what you found. */}
       <span className="z-10 flex items-center justify-between font-mono text-[0.625rem] text-ink3">
         <span className="truncate">
-          seed {take.seed ?? "—"}
+          {take.provider === "import" ? "imported" : `seed ${take.seed ?? "—"}`}
           {take.durationSec ? ` · ${Math.round(take.durationSec)}s` : ""}
         </span>
         <button
