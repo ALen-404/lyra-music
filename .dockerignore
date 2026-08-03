@@ -1,0 +1,20 @@
+# The web image copies the whole repo after installing dependencies for the
+# right platform, so the host's node_modules would land straight on top of them
+# — a darwin-arm64 pnpm store overwriting a linux one, which fails in ways the
+# Dockerfile cannot explain. Without this file the build context here is also
+# ~600 MB, most of it a .next directory the image rebuilds anyway.
+node_modules
+**/node_modules
+.next
+**/.next
+*.tsbuildinfo
+
+# Never in a build layer.
+.env
+.env.*
+!.env.example
+
+.git
+.github
+data
+docs/media

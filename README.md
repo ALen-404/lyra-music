@@ -43,11 +43,13 @@ goes to a volume on disk. No Redis, no Python, no object store, no GPU required.
 > only from the machine it runs on. To open it up you must set **both**
 > `LYRA_BIND=0.0.0.0` and `LYRA_ACCESS_PASSWORD` — the API refuses to start
 > exposed without a password, because it holds a token that bills you per
-> request. See [SECURITY.md](SECURITY.md).
+> request. `LYRA_BIND` opens the API and the web UI only; Postgres stays on
+> loopback whatever it says. See [SECURITY.md](SECURITY.md).
 
 > **Ports.** Postgres publishes on **55432**, not 5432, so it cannot collide
 > with one you already run. If 8080 or 3000 are taken, set `LYRA_API_PORT` or
-> `LYRA_WEB_PORT`. Watch for the reverse case too: a native service bound to
+> `LYRA_WEB_PORT` — the browser follows `LYRA_API_PORT` on its own, so there is
+> only one number to change. Watch for the reverse case too: a native service bound to
 > `127.0.0.1` silently *shadows* the container, because macOS resolves
 > `localhost` to `::1` before Docker's bind, and the errors look like
 > application bugs rather than a port clash.

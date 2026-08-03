@@ -30,11 +30,25 @@ authenticate to.
 
 **Exposure requires a deliberate choice, and the API enforces it.** Setting
 `LYRA_BIND=0.0.0.0` alone is not enough — the API refuses to start if it is
-listening off-loopback with no `LYRA_ACCESS_PASSWORD`, and refuses again if any
-credential is still the literal value shipped in `.env.example`. Both refusals
-name the variable and the fix. `LYRA_ALLOW_UNAUTHENTICATED=true` overrides the
-first, and exists for the real case of something in front already handling
-authentication.
+reachable from outside the host with no `LYRA_ACCESS_PASSWORD`, and refuses
+again if any credential it actually uses is still the literal value shipped in
+`.env.example`. Both refusals name the variable and the fix.
+`LYRA_ALLOW_UNAUTHENTICATED=true` overrides the first, and exists for the real
+case of something in front already handling authentication.
+
+The guard reads `LYRA_PUBLISHED_BIND`, which Compose sets from `LYRA_BIND`,
+rather than the address the process listens on. Inside a container the API must
+listen on every interface, so its own listen address says nothing about who can
+reach it — and for one release that mismatch was resolved the wrong way, with a
+hardcoded `LYRA_ALLOW_UNAUTHENTICATED=true` in `docker-compose.yml` that turned
+this refusal off in the only deployment anybody runs. It is now asserted in CI
+against the compose stack, not just against the bare binary.
+
+**`LYRA_BIND` opens the API and the web UI, and nothing else.** Postgres and
+MinIO have their own `LYRA_DB_BIND` / `LYRA_MINIO_BIND`, both defaulting to
+loopback regardless. They ship with the example credentials in `.env.example`,
+and "let me reach the UI from my laptop" must never also mean "let the internet
+reach my database".
 
 **`LYRA_ACCESS_PASSWORD` is one shared secret**, checked with a constant-time
 comparison, gating every route except `/api/health` and `/api/session`. A

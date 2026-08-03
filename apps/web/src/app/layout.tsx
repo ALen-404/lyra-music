@@ -38,10 +38,14 @@ export const dynamic = "force-dynamic";
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  // LYRA_API_URL wins when set — behind a reverse proxy it is the only thing
+  // that knows the real address. Otherwise it is composed from the port the
+  // API was actually published on, because Compose cannot nest substitutions
+  // and a hardcoded 8080 breaks the moment the README's own advice is followed.
   const apiUrl =
-    process.env.LYRA_API_URL ??
-    process.env.NEXT_PUBLIC_API_URL ??
-    "http://localhost:8080";
+    process.env.LYRA_API_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    `http://localhost:${process.env.LYRA_API_PORT || "8080"}`;
 
   return (
     <html lang="en" data-motion="system" className={`${plexSans.variable} ${plexMono.variable}`}>
