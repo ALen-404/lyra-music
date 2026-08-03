@@ -66,6 +66,18 @@ they are currently living with.
 
 ### Added
 
+- **Start from this.** The recipe back in the form so one field can be changed —
+  described in the README as shipped for two releases while `recipeOf()` sat
+  exported with zero callers. It carries the provider knobs across and records
+  where the new take came from.
+- **A name for a take, and a library grouped by run.** One press makes up to
+  eight takes sharing a prompt exactly, so a library was one string printed
+  once per take with the differences in a small grey line. The prompt is
+  printed once per press now, the takes under it lead with what differs, and any
+  take can be named in place.
+- **Compare a run's takes without losing your place.** Click or press 1–8 and
+  the playhead is kept, so comparing four takes is hearing the same eight
+  seconds four times rather than auditioning four times and remembering.
 - **Stop a run.** `canceled` had been a legal status since the first migration
   and nothing ever set it, so there was no way to stop eight takes you had just
   realised were wrong.
@@ -79,6 +91,12 @@ they are currently living with.
 
 ### Changed
 
+- **The audio route supports range requests.** It sent `Accept-Ranges: none`,
+  which means a browser cannot seek into a file it has not finished
+  downloading — so scrubbing a long take did nothing until it fully arrived.
+  Also `Cache-Control` is `private` on a password-protected instance rather than
+  `public`, which invited a shared cache to serve audio to a request carrying no
+  cookie.
 - **Contrast.** The seed on every row was 1.87:1 against its background. The one
   piece of information this product exists to preserve was the least legible
   thing on the screen. Every informational colour now clears WCAG AA, and CI
