@@ -13,14 +13,18 @@ Go 1.26+, Node 22+, pnpm 10+, Docker. No Python toolchain — see
 Infrastructure in Docker, apps on the host:
 
 ```bash
-docker compose up -d postgres minio
+docker compose up -d postgres
 ```
 
 ```bash
 cd apps/api && DATABASE_URL='postgres://lyra:lyra@127.0.0.1:55432/lyra?sslmode=disable' \
-  S3_ENDPOINT=127.0.0.1:9000 S3_ACCESS_KEY=lyraminio S3_SECRET_KEY=lyraminio \
   go run ./cmd/lyra-api
 ```
+
+Storage defaults to the filesystem, so there is nothing else to run. This used
+to start MinIO and pass three S3 credentials without setting `LYRA_STORAGE=s3`,
+so they were read into the config and then ignored — and audio went to
+`./data/audio` while the contributor believed they were debugging a bucket.
 
 ```bash
 pnpm install && pnpm dev
@@ -85,7 +89,7 @@ one: implement four methods and register the type. Everything else — the queue
 progress, storage, the UI — picks it up unchanged. See
 [docs/providers.md](docs/providers.md).
 
-**Adding a preset** will soon be a JSON file in `presets/`, no Go required.
+**Adding a preset** is a JSON file in `presets/`, no Go required.
 
 For anything larger, [docs/roadmap.md](docs/roadmap.md) lists what is planned,
 what was cut and why, and the open questions. The cut list is worth reading

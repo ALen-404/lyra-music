@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ALen-404/lyra-music/apps/api/internal/build"
 	"github.com/ALen-404/lyra-music/apps/api/internal/config"
 	"github.com/ALen-404/lyra-music/apps/api/internal/events"
 	"github.com/ALen-404/lyra-music/apps/api/internal/httpapi"
@@ -34,6 +35,8 @@ func main() {
 }
 
 func run(log *slog.Logger) error {
+	log.Info("lyra starting", "version", build.String())
+
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -44,6 +47,7 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Thirty seconds is a connect timeout, which is what a boot deadline is for.
 	boot, cancelBoot := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelBoot()
 
@@ -52,8 +56,20 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer st.Close()
+	st.SetLogger(log)
 
-	if err := st.Migrate(boot); err != nil {
+	// Migrations get their own, generous, budget. They used to share the boot
+	// deadline, so a migration that indexed a large table — which is what every
+	// migration in this repo so far has done to a small one — expired, rolled
+	// back, exited 1, and `restart: unless-stopped` retried the same doomed
+	// work forever. The operator saw a container restarting every thirty
+	// seconds with an error naming the timeout rather than the cause.
+	// max(…, 1 minute): a zero duration is an already-expired context, so one
+	// unassigned field turns "give migrations more room" into a boot loop that
+	// fails before the first statement. It did, exactly once.
+	migrate, cancelMigrate := context.WithTimeout(ctx, max(cfg.MigrationTimeout, time.Minute))
+	defer cancelMigrate()
+	if err := st.Migrate(migrate); err != nil {
 		return err
 	}
 	log.Info("database ready")

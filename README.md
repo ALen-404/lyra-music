@@ -118,6 +118,52 @@ else changes. See [docs/providers.md](docs/providers.md).
 The reasoning behind each of these is recorded in
 [docs/adr/](docs/adr/) — including the ones we reversed.
 
+## Backup and restore
+
+Everything you own lives in two Docker volumes, and **they are only valid as a
+matched pair**:
+
+- `lyra_pgdata` — the record. Seeds, prompts, lineage, what each run cost, and
+  whatever the provider reported back.
+- `lyra_audio` — the takes themselves.
+
+Restore only the database and every row still says `succeeded` while every play
+and download returns 404: a catalogue of nothing, with no way to tell which
+takes lost their audio. Restore only the audio and you have WAV files under
+opaque UUID names with the recipe — the entire point — gone.
+
+```bash
+docker compose exec -T postgres pg_dump -U lyra lyra | gzip > lyra-db.sql.gz
+docker run --rm -v lyra_audio:/data -v "$PWD:/out" alpine   tar czf /out/lyra-audio.tar.gz -C /data .
+```
+
+To restore, bring the stack up once so the volumes exist, then:
+
+```bash
+gunzip -c lyra-db.sql.gz | docker compose exec -T postgres psql -U lyra lyra
+docker run --rm -v lyra_audio:/data -v "$PWD:/in" alpine   tar xzf /in/lyra-audio.tar.gz -C /data
+```
+
+`lyra doctor` reports takes whose audio is missing from storage, which is how
+you find out a restore was half a restore.
+
+## Upgrading
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Migrations run automatically at boot and are logged as they apply. Set
+`LYRA_VERSION` in `.env` to pin a release, which is also how you go back:
+
+```bash
+LYRA_VERSION=v0.3.0 docker compose up -d
+```
+
+[CHANGELOG.md](CHANGELOG.md) says what changed and, more usefully, which bugs
+you are currently living with. **Back up first** — a migration is not
+reversible.
+
 ## Local development
 
 Infrastructure in Docker, apps on the host:

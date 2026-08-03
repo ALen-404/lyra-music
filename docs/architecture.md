@@ -12,11 +12,11 @@ browser ─────────── SSE progress ────────�
    ▼                                            │
 Go control plane · apps/api ────────────────────┘
    ├── Postgres ─── relational store + job queue + pub/sub
-   ├── Object store ─ generated audio (MinIO/S3 today, filesystem next)
+   ├── Object store ─ generated audio (filesystem by default, S3 when a single disk is not enough)
    └── Provider registry
          ├── replicate  — hosted, bring your own key
          ├── mock       — offline synthesis, no key, for first run and tests
-         └── acestep    — local inference over its REST server (planned)
+         └── acestep    — local inference over its REST server
 ```
 
 The browser talks to the Go API directly rather than proxying through Next.js.
@@ -62,9 +62,16 @@ Following one generation from click to playback touches nearly every component:
 
 - **Retryable vs not.** A missing provider or absent API key will not fix itself,
   so those fail permanently. Everything else retries against an attempt budget.
-- **Orphaned jobs.** A worker that dies mid-run leaves a row `running` forever.
-  A reaper ticks once a minute and returns anything past its 15-minute lease to
-  the queue, or fails it once attempts are exhausted.
+- **Orphaned jobs.** A running generation renews its lease every twenty seconds.
+  A reaper ticks once a minute and returns anything that has stopped renewing for
+  three minutes to the queue, or fails it once attempts are exhausted. The
+  heartbeat is what makes that assumption true: before it existed the lease was
+  stamped once at claim, so any generation slower than the lease was requeued
+  mid-run and paid for twice.
+- **A worker that loses its lease cannot write.** The terminal writes carry
+  `and status = 'running'`, so a reaped attempt that finishes anyway discards its
+  audio rather than overwriting the attempt that replaced it. Cancelling a take
+  uses the same fence.
 - **Shutdown is not failure.** When the process is stopping, an interrupted
   generation is left `running` rather than marked failed, so the reaper hands it
   to whoever comes back up.
@@ -96,7 +103,7 @@ accrete around it is not.
 
 Next.js 15 App Router, TypeScript, Tailwind v4.
 
-Six routes, all of them real URLs rather than tabs in one page:
+Seven routes, all of them real URLs rather than tabs in one page:
 
 | Route | What it is |
 | --- | --- |
@@ -120,9 +127,11 @@ The pieces worth knowing:
   side means changing the other.
 - [`lib/store.tsx`](../apps/web/src/lib/store.tsx) — one fetch of the library,
   shared by every route, mounted in the root layout. It also owns the SSE
-  streams: one per unfinished take, opened here rather than in the row that
-  shows it, so a take finishes whether or not anything is currently rendering
-  it. A long history costs one connection per in-flight take, not one per row.
+  streams: at most three, opened here rather than in the row that shows it, so a
+  take finishes whether or not anything is currently rendering it. Three because
+  the browser allows six connections per origin and a stream holds one for the
+  whole generation; a slower poll covers everything else, and is what makes the
+  UI recover from a restarted API rather than sitting on "queued" forever.
 - [`lib/player.tsx`](../apps/web/src/lib/player.tsx) — the single audio element.
   It lives above the router outlet, which is why playback survives navigating
   between Create, a run, a take and the library.
