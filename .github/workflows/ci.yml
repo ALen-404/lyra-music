@@ -26,7 +26,7 @@ jobs:
           fi
       - run: go vet ./...
       - run: go build ./...
-      - run: go test ./...
+      - run: go test -race ./...
 
   web:
     runs-on: ubuntu-latest
@@ -44,11 +44,79 @@ jobs:
       - run: pnpm --filter @lyra/web typecheck
       - run: pnpm --filter @lyra/web build
 
+  # `docker compose config -q` only parses YAML. The images this publishes are
+  # what every self-hoster actually runs, and until this job existed the first
+  # time either Dockerfile was built was `release.yml`, on a pushed tag,
+  # straight to `docker push`.
   compose:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config -q
+
+      - name: build the images that ship
+        run: docker compose build api web
+
+      - name: bring the stack up and check it answers
+        run: |
+          set -euo pipefail
+          docker compose up -d
+
+          # Each service gets its own wait. The api answering says nothing about
+          # the web container, which starts second and takes its own moment.
+          wait_for() {
+            for i in $(seq 1 60); do
+              curl -sf -o /dev/null "$2" && { echo "$1 up"; return 0; }
+              sleep 2
+            done
+            echo "$1 never answered at $2"
+            return 1
+          }
+          wait_for api http://localhost:8080/api/health
+          wait_for web http://localhost:3000
+
+          curl -sf http://localhost:8080/api/health
+          # The page the browser is handed must carry the API URL, or the whole
+          # UI shows "the API is not answering" for a stack that is running.
+          curl -sf http://localhost:3000 | grep -q '__LYRA_API_URL__="http://localhost:8080"' \
+            || { echo "the page was not given the right API url"; exit 1; }
+
+      - name: dump logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      # The guard the README, SECURITY.md and this compose file's own header all
+      # promise. It used to be tested against the bare binary while the compose
+      # file disabled it with a hardcoded LYRA_ALLOW_UNAUTHENTICATED=true, so
+      # the assertion passed for a stack that did not have it.
+      - name: refuse to start the published stack without a password
+        env:
+          LYRA_BIND: 0.0.0.0
+          LYRA_ACCESS_PASSWORD: ""
+          # Not the example value, so this asserts the access-password refusal
+          # rather than accidentally testing the one below.
+          POSTGRES_PASSWORD: not-the-example
+        run: |
+          if docker compose run --rm --no-deps -T api; then
+            echo "the api started published on 0.0.0.0 with no password"
+            exit 1
+          fi
+          echo "refused, as intended"
+
+      - name: and stay refusing on the example database password
+        env:
+          LYRA_BIND: 0.0.0.0
+          LYRA_ACCESS_PASSWORD: "not-the-example"
+        run: |
+          if docker compose run --rm --no-deps -T api; then
+            echo "the api started published on 0.0.0.0 with POSTGRES_PASSWORD=lyra"
+            exit 1
+          fi
+          echo "refused, as intended"
+
+      - name: stop the stack
+        if: always()
+        run: docker compose down -v
 
   # The offline mock provider makes the whole pipeline testable with no API key
   # and no GPU, so the smoke test costs nothing and covers the path a first-time
@@ -121,11 +189,15 @@ jobs:
           LYRA_ADDR: "0.0.0.0:8081"
           LYRA_STORAGE: fs
         run: |
-          if /tmp/lyra-api; then
-            echo "started while publicly bound with no password — the guard is broken"
-            exit 1
-          fi
-          echo "refused, as intended"
+          # timeout, because a broken guard does not exit — it binds and serves
+          # forever, and the job would be reported as a six-hour timeout rather
+          # than as the failed security assertion it is.
+          timeout 15 /tmp/lyra-api && rc=0 || rc=$?
+          case "$rc" in
+            0)   echo "started while publicly bound with no password — the guard is broken"; exit 1 ;;
+            124) echo "still running after 15s — the guard did not refuse"; exit 1 ;;
+            *)   echo "refused with exit $rc, as intended" ;;
+          esac
 
       - if: always()
         run: kill "$(cat /tmp/api.pid)" || true

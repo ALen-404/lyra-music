@@ -39,8 +39,20 @@ var exampleSecrets = map[string]string{
 }
 
 type Config struct {
-	Role        Role
-	Addr        string
+	Role Role
+	Addr string
+
+	// PublishedBind is the host-side address this API was published on, when
+	// something in front of the process knows better than Addr does.
+	//
+	// Inside a container the API must listen on every interface, so Addr is
+	// always ":8080" and says nothing about who can reach it — the Compose port
+	// binding does. Without this, the exposure guard below is either always
+	// tripped (and has to be disabled with a blanket override, which is how it
+	// came to be off in every shipped stack) or always silent. Empty means Addr
+	// is the truth, which is the case when the binary runs on a host.
+	PublishedBind string
+
 	DatabaseURL string
 	CORSOrigins []string
 
@@ -81,6 +93,7 @@ func Load() (*Config, error) {
 	c := &Config{
 		Role:              Role(env("LYRA_ROLE", "all")),
 		Addr:              env("LYRA_ADDR", "127.0.0.1:8080"),
+		PublishedBind:     env("LYRA_PUBLISHED_BIND", ""),
 		DatabaseURL:       env("DATABASE_URL", ""),
 		CORSOrigins:       splitCSV(env("LYRA_CORS_ORIGINS", "http://localhost:3000")),
 		AccessPassword:    env("LYRA_ACCESS_PASSWORD", ""),
@@ -132,12 +145,28 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
-// Loopback reports whether the listen address is reachable only from this host.
+// Loopback reports whether this API is reachable only from the machine it runs
+// on.
+//
+// PublishedBind wins when it is set, because a containerised API always listens
+// on every interface and the only thing that decides real exposure is the
+// host-side port binding.
 func (c *Config) Loopback() bool {
+	if c.PublishedBind != "" {
+		return loopbackHost(c.PublishedBind)
+	}
 	host, _, err := net.SplitHostPort(c.Addr)
 	if err != nil {
 		// A bare ":8080" means every interface.
 		return false
+	}
+	return loopbackHost(host)
+}
+
+func loopbackHost(host string) bool {
+	// A published bind may be a bare address rather than host:port.
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
 	}
 	if host == "" {
 		return false
@@ -161,25 +190,41 @@ func (c *Config) checkExposure() error {
 		return nil
 	}
 
+	if c.AccessPassword == "" && !envBool("LYRA_ALLOW_UNAUTHENTICATED", false) {
+		return fmt.Errorf(
+			"refusing to start: %s is reachable from outside this machine and "+
+				"LYRA_ACCESS_PASSWORD is not set. The API holds your provider token "+
+				"and anyone who can reach it can spend your money. Set "+
+				"LYRA_ACCESS_PASSWORD, bind to 127.0.0.1, or set "+
+				"LYRA_ALLOW_UNAUTHENTICATED=true if something else in front of this "+
+				"already handles authentication", c.reachableAt())
+	}
+
 	for name, example := range exampleSecrets {
+		// S3 credentials are only a secret when S3 is the backend. Refusing over
+		// an unused variable would be a boot failure nobody can act on.
+		if strings.HasPrefix(name, "S3_") && c.Storage != StorageS3 {
+			continue
+		}
 		if os.Getenv(name) == example {
 			return fmt.Errorf(
 				"refusing to start: %s is still the example value from .env.example "+
-					"while listening on %s, which is reachable from outside this machine. "+
-					"Change it, or bind to 127.0.0.1", name, c.Addr)
+					"while %s is reachable from outside this machine. "+
+					"Change it, or bind to 127.0.0.1", name, c.reachableAt())
 		}
 	}
 
-	if c.AccessPassword == "" && !envBool("LYRA_ALLOW_UNAUTHENTICATED", false) {
-		return fmt.Errorf(
-			"refusing to start: listening on %s with no LYRA_ACCESS_PASSWORD. "+
-				"The API holds your provider token and anyone who can reach it can "+
-				"spend your money. Set LYRA_ACCESS_PASSWORD, bind to 127.0.0.1, or "+
-				"set LYRA_ALLOW_UNAUTHENTICATED=true if something else in front of "+
-				"this already handles authentication", c.Addr)
-	}
-
 	return nil
+}
+
+// reachableAt names the address the operator can act on, which is the published
+// one when there is one — telling a container operator that ":8080" is exposed
+// sends them looking at the wrong file.
+func (c *Config) reachableAt() string {
+	if c.PublishedBind != "" {
+		return c.PublishedBind + " (LYRA_PUBLISHED_BIND)"
+	}
+	return c.Addr
 }
 
 // parseTasks reads a comma-separated capability list, ignoring anything it does

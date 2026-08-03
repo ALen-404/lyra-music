@@ -6,7 +6,15 @@ x-restart: &restart unless-stopped
 # an open endpoint that spends your money.
 #
 # To reach Lyra from another machine, set LYRA_BIND=0.0.0.0 *and* set
-# LYRA_ACCESS_PASSWORD. The API refuses to start off-loopback without one.
+# LYRA_ACCESS_PASSWORD. The API refuses to start off-loopback without one — the
+# value is passed in as LYRA_PUBLISHED_BIND below, because inside the container
+# the API always listens on every interface and only this file knows who can
+# actually reach it.
+#
+# LYRA_BIND opens the API and the web UI. It deliberately does not open Postgres
+# or MinIO: those ship with example credentials, and "let me reach the UI from
+# my laptop" should never also mean "let the internet reach my database". Use
+# LYRA_DB_BIND / LYRA_MINIO_BIND if you really want them published.
 
 services:
   postgres:
@@ -24,7 +32,7 @@ services:
       # The default is deliberately NOT 5432. The people this project is for are
       # the people most likely to already have Postgres on 5432, so defaulting
       # to it means the very first command in the README fails for them.
-      - "${LYRA_BIND:-127.0.0.1}:${POSTGRES_PORT:-55432}:5432"
+      - "${LYRA_DB_BIND:-127.0.0.1}:${POSTGRES_PORT:-55432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -46,8 +54,16 @@ services:
       # Inside the container the API must listen on all interfaces; what makes
       # it private is the host-side port binding above.
       LYRA_ADDR: ":8080"
-      LYRA_ALLOW_UNAUTHENTICATED: "true"
+      # ...so the exposure guard is told the host-side binding instead, and can
+      # still refuse. This used to be a blanket LYRA_ALLOW_UNAUTHENTICATED=true,
+      # which turned off the one safety promise the README makes loudest in the
+      # only deployment anybody runs.
+      LYRA_PUBLISHED_BIND: ${LYRA_BIND:-127.0.0.1}
+      LYRA_ALLOW_UNAUTHENTICATED: ${LYRA_ALLOW_UNAUTHENTICATED:-false}
       DATABASE_URL: postgres://lyra:${POSTGRES_PASSWORD:-lyra}@postgres:5432/lyra?sslmode=disable
+      # Passed in only so the example-credential refusal has something real to
+      # compare against; the API reaches Postgres through DATABASE_URL.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lyra}
       LYRA_CORS_ORIGINS: ${LYRA_CORS_ORIGINS:-http://localhost:3000}
       LYRA_ACCESS_PASSWORD: ${LYRA_ACCESS_PASSWORD:-}
       # Filesystem storage by default: no extra service, no credentials.
@@ -55,13 +71,21 @@ services:
       LYRA_DATA_DIR: /data/audio
       S3_ENDPOINT: ${S3_ENDPOINT:-}
       S3_BUCKET: ${S3_BUCKET:-lyra}
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      # Defaulted to MinIO's own defaults, so the s3 profile works out of the
+      # box and the example-credential refusal can see them.
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-lyraminio}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-lyraminio}
       S3_USE_SSL: ${S3_USE_SSL:-false}
       # Bring your own key. Without it the API still boots and the UI explains
       # what is missing, rather than failing at startup.
       REPLICATE_API_TOKEN: ${REPLICATE_API_TOKEN:-}
+      # A local ACE-Step server. On macOS this must be a host address —
+      # host.docker.internal — because Docker cannot pass through the Apple GPU.
+      LYRA_ACESTEP_URL: ${LYRA_ACESTEP_URL:-}
+      ACESTEP_API_KEY: ${ACESTEP_API_KEY:-}
+      LYRA_ACESTEP_TASKS: ${LYRA_ACESTEP_TASKS:-}
       LYRA_WORKER_CONCURRENCY: ${LYRA_WORKER_CONCURRENCY:-4}
+      LYRA_MAX_ATTEMPTS: ${LYRA_MAX_ATTEMPTS:-3}
     volumes:
       - audio:/data/audio
     ports:
@@ -77,7 +101,12 @@ services:
     environment:
       # Read at request time, not baked in at build time, so the same image can
       # sit behind any reverse proxy without being rebuilt.
-      LYRA_API_URL: ${LYRA_API_URL:-http://localhost:8080}
+      # Deliberately empty by default. Compose cannot nest substitutions, so a
+      # literal here could not follow LYRA_API_PORT and would keep pointing the
+      # browser at 8080 after the README told the operator to move the API off
+      # it. The port is passed instead and the layout composes the URL.
+      LYRA_API_URL: ${LYRA_API_URL:-}
+      LYRA_API_PORT: ${LYRA_API_PORT:-8080}
     ports:
       - "${LYRA_BIND:-127.0.0.1}:${LYRA_WEB_PORT:-3000}:3000"
 
@@ -97,8 +126,8 @@ services:
       # A native MinIO on 127.0.0.1:9000 silently shadows this container, since
       # macOS resolves "localhost" to ::1 before Docker's bind. Override the
       # ports if you already run one.
-      - "${LYRA_BIND:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
-      - "${LYRA_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "${LYRA_MINIO_BIND:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      - "${LYRA_MINIO_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - miniodata:/data
     healthcheck:
