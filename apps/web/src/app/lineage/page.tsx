@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import Link from "next/link";
 import { GitBranch } from "lucide-react";
-import type { Generation } from "@/lib/api";
+import { titleOf, type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
 import { Empty } from "@/components/Empty";
@@ -145,7 +145,7 @@ export default function LineagePage() {
                   <button
                     type="button"
                     onClick={() => t.status === "succeeded" && play(t)}
-                    aria-label={`Play ${t.prompt}`}
+                    aria-label={`Play ${titleOf(t)}`}
                     className="shrink-0 rounded-3"
                   >
                     <Sig

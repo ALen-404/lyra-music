@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Star } from "lucide-react";
-import { type Generation } from "@/lib/api";
+import { titleOf, type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
 import { useToast } from "@/components/shell/Toasts";
@@ -25,7 +25,22 @@ export function ago(iso: string): string {
  * a stretched link — the anchor covers the row for hit-testing and keyboard
  * focus, and the mark sits above it.
  */
-export function TakeRow({ take, index }: { take: Generation; index?: number }) {
+export function TakeRow({
+  take,
+  index,
+  /**
+   * Inside a run, where the header already carries the prompt.
+   *
+   * Eight takes from one press share their prompt exactly, so repeating it per
+   * row turns a library into one string printed eight times and hides the only
+   * things that differ. Here the row leads with what is different.
+   */
+  inRun = false,
+}: {
+  take: Generation;
+  index?: number;
+  inRun?: boolean;
+}) {
   const { play, current, playing } = usePlayer();
   const { toggleFavourite } = useStore();
   const toast = useToast();
@@ -41,12 +56,15 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
       className="row relative isolate"
       style={{ gridTemplateColumns: "26px 40px 1fr auto" }}
     >
+      {/* The number is a position within a run. A take that is not in one has
+          no position, so printing "1" beside every standalone row was noise
+          that looked like information. */}
       <span className={`text-center font-mono text-[0.6875rem] ${active ? "text-accent" : "text-ink3"}`}>
         {active && playing ? (
           <span className="eq" aria-label="playing"><i /><i /><i /></span>
-        ) : (
-          (index ?? 0) + 1
-        )}
+        ) : index !== undefined ? (
+          index + 1
+        ) : null}
       </span>
 
       {ready ? (
@@ -61,18 +79,26 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
       <span className="min-w-0">
         <Link
           href={`/takes/${take.id}`}
-          className={`block truncate text-[0.8125rem] before:absolute before:inset-0 before:z-0 before:content-[''] ${active ? "text-accent" : ""}`}
+          className={`block truncate text-[0.8125rem] before:absolute before:inset-0 before:z-0 before:content-[''] ${active ? "text-accent" : ""} ${
+            inRun && !take.name ? "font-mono text-[0.75rem] text-ink2" : ""
+          }`}
         >
-          {take.prompt || "untitled"}
+          {inRun && !take.name
+            ? `take ${(index ?? 0) + 1} · seed ${take.seed ?? "—"}`
+            : titleOf(take)}
         </Link>
         <span className="mt-px block truncate font-mono text-[0.65rem] text-ink3">
           {failed
             ? (take.error ?? "failed")
             : stopped
               ? "stopped before it ran"
-              : ready
-                ? `seed ${take.seed ?? "—"} · ${take.model}`
-                : `${take.message || take.status} · ${Math.round(take.progress * 100)}%`}
+              : !ready
+                ? `${take.message || take.status} · ${Math.round(take.progress * 100)}%`
+                : inRun
+                  ? take.name
+                    ? `take ${(index ?? 0) + 1} · seed ${take.seed ?? "—"}`
+                    : take.model
+                  : `seed ${take.seed ?? "—"} · ${take.model}`}
         </span>
       </span>
 
@@ -114,7 +140,7 @@ export function TakeTile({ take }: { take: Generation }) {
           <button
             type="button"
             onClick={() => play(take)}
-            aria-label={`Play ${take.prompt}`}
+            aria-label={`Play ${titleOf(take)}`}
             className="group relative z-10 block w-full"
           >
             <Sig seed={take.seed} size={148} fill />
@@ -131,7 +157,7 @@ export function TakeTile({ take }: { take: Generation }) {
       </div>
 
       <Link href={`/takes/${take.id}`} className="line-clamp-2 text-[0.78125rem] leading-snug before:absolute before:inset-0 before:content-['']">
-        {take.prompt || "untitled"}
+        {titleOf(take)}
       </Link>
       <Bars seed={take.seed} count={24} height={16} />
 

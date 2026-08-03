@@ -4,10 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, Grid2x2, List, Music, Search, Trash2 } from "lucide-react";
 import { exportTakes, formatBytes, type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
-import { useStore } from "@/lib/store";
+import { useStore, type Run } from "@/lib/store";
 import { useToast } from "@/components/shell/Toasts";
 import { Empty, RowSkeleton } from "@/components/Empty";
-import { TakeRow, TakeTile } from "@/components/TakeRow";
+import { RunGroup } from "@/components/RunGroup";
+import { TakeTile } from "@/components/TakeRow";
 
 type FilterKey = "kept" | "roots" | "latest" | "failed";
 
@@ -28,6 +29,7 @@ const FILTERS: { key: FilterKey; label: string; hint: string }[] = [
 
 export default function LibraryPage() {
   const { takes, library, loading, error, prune, hasMore, loadingMore, loadMore } = useStore();
+  const { runs } = useStore();
   const { setQueue } = usePlayer();
   const toast = useToast();
 
@@ -61,6 +63,19 @@ export default function LibraryPage() {
       return true;
     });
   }, [takes, query, on, parents]);
+
+  // The runs that still have a take on screen, in the order the takes are in,
+  // each carrying only the takes that survived the filter.
+  const visibleRuns = useMemo(() => {
+    const kept = new Set(shown.map((t) => t.id));
+    const out: { run: Run; matched: number }[] = [];
+    for (const run of runs) {
+      const takes = run.takes.filter((t) => kept.has(t.id));
+      if (takes.length === 0) continue;
+      out.push({ run: { ...run, takes }, matched: takes.length });
+    }
+    return out;
+  }, [runs, shown]);
 
   // Skipping in the transport follows what is on screen, filters included.
   useEffect(() => { setQueue(shown); }, [shown, setQueue]);
@@ -207,7 +222,12 @@ export default function LibraryPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-0.5">
-          {shown.map((t, i) => <TakeRow key={t.id} take={t} index={i} />)}
+          {/* Grouped, because the prompt titles a run rather than a take. A
+              filtered view still groups: the header says how many of the run
+              survived, so a partial run does not read as the whole one. */}
+          {visibleRuns.map(({ run, matched }) => (
+            <RunGroup key={run.id} run={run} matched={matched} />
+          ))}
         </div>
       )}
 

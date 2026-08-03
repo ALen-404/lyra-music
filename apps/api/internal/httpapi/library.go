@@ -334,3 +334,29 @@ func (a *API) cancelGenerations(w http.ResponseWriter, r *http.Request) {
 	// caller is told what it asked for rather than what has already happened.
 	writeJSON(w, http.StatusOK, map[string]any{"canceled": stopped})
 }
+
+type nameBody struct {
+	Name string `json:"name"`
+}
+
+// setName renames a take. An empty or whitespace-only name clears it, which is
+// how a caller undoes a rename without a second endpoint.
+func (a *API) setName(w http.ResponseWriter, r *http.Request) {
+	g, ok := a.load(w, r)
+	if !ok {
+		return
+	}
+	var body nameBody
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+
+	updated, err := a.Store.SetName(r.Context(), g.ID, body.Name)
+	if err != nil {
+		a.Log.Error("set name", "id", g.ID, "err", err)
+		writeErr(w, http.StatusInternalServerError, "could not rename that take")
+		return
+	}
+	writeJSON(w, http.StatusOK, withHint(updated))
+}

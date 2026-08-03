@@ -25,6 +25,7 @@ import {
   PAGE_SIZE,
   pruneUnfavourited,
   setFavourite as apiFavourite,
+  setName as apiSetName,
   streamGeneration,
   UnauthorizedError,
   type CatalogEntry,
@@ -76,6 +77,8 @@ interface Store {
   toggleFavourite: (id: string) => Promise<void>;
   /** Deletes one take and its audio. Irreversible; callers confirm. */
   remove: (id: string) => Promise<void>;
+  /** Renames a take. An empty name clears it. */
+  rename: (id: string, name: string) => Promise<void>;
   /** Stops unfinished takes. Pass a run's id to stop the whole run. */
   stop: (what: { ids?: string[]; runId?: string }) => Promise<number>;
   prune: () => Promise<void>;
@@ -400,6 +403,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return canceled;
   }, []);
 
+  const rename = useCallback(async (id: string, name: string) => {
+    const updated = await apiSetName(id, name);
+    setTakes((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+  }, []);
+
   const remove = useCallback(async (id: string) => {
     await deleteTakes([id]);
     setTakes((prev) => prev.filter((t) => t.id !== id));
@@ -431,13 +439,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       queue,
       toggleFavourite,
       remove,
+      rename,
       stop,
       prune,
       reload: () => setNonce((n) => n + 1),
       unlock: () => { setLocked(false); setLoading(true); setNonce((n) => n + 1); },
     };
   }, [loading, locked, error, catalog, takes, presets, usage, library,
-    hasMore, loadingMore, loadMore, fetchTake, fetchRun, queue, toggleFavourite, remove, stop, prune]);
+    hasMore, loadingMore, loadMore, fetchTake, fetchRun, queue, toggleFavourite, remove, rename, stop, prune]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
