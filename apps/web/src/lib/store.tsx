@@ -100,7 +100,7 @@ export interface Run {
   createdAt: string;
 }
 
-function toRuns(takes: Generation[]): Run[] {
+export function toRuns(takes: Generation[]): Run[] {
   const order: string[] = [];
   const byKey = new Map<string, Generation[]>();
   for (const t of takes) {

@@ -13,7 +13,7 @@
  */
 
 /** Deterministic. Never Math.random — the whole point is reproducibility. */
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let s = (seed ^ 0x9e3779b9) >>> 0;
   return () => {
     s ^= s << 13;
