@@ -229,6 +229,24 @@ export const pruneUnfavourited = () =>
     body: JSON.stringify({ unfavouritedOnly: true }),
   });
 
+/**
+ * Stops takes that have not finished. Returns how many were still stoppable —
+ * a queued take stops immediately, a running one at its next heartbeat, and one
+ * that already landed is left alone.
+ */
+export const cancelTakes = (ids: string[]) =>
+  request<{ canceled: number }>("/api/generations/cancel", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+
+/** The same, for every unfinished take of one run. */
+export const cancelRun = (batchId: string) =>
+  request<{ canceled: number }>("/api/generations/cancel", {
+    method: "POST",
+    body: JSON.stringify({ batchId }),
+  });
+
 export const deleteTakes = (ids: string[]) =>
   request<{ deleted: number; orphaned: number }>("/api/generations/delete", {
     method: "POST",

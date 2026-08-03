@@ -291,3 +291,46 @@ func writeSidecar(zw *zip.Writer, name string, g *store.Generation) error {
 	enc.SetIndent("", "  ")
 	return enc.Encode(sidecar)
 }
+
+type cancelBody struct {
+	IDs []uuid.UUID `json:"ids"`
+	// BatchID stops a whole run, which is the case that matters: the money is
+	// spent per take, and someone who mistyped a prompt wants all eight to stop.
+	BatchID *uuid.UUID `json:"batchId"`
+}
+
+// cancelGenerations stops takes that have not finished yet.
+//
+// `canceled` has been a legal status since the first migration and is handled
+// everywhere downstream — the CLI switches on it, the hub relays it, the prune
+// queries count it — and nothing has ever set it. So the one moment a user can
+// still act on a batch of eight at 300 seconds, between seeing the price and
+// paying it, had no button behind it.
+func (a *API) cancelGenerations(w http.ResponseWriter, r *http.Request) {
+	var body cancelBody
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if len(body.IDs) == 0 && body.BatchID == nil {
+		writeErr(w, http.StatusBadRequest, "name some ids, or a batchId")
+		return
+	}
+
+	var stopped int64
+	var err error
+	if body.BatchID != nil {
+		stopped, err = a.Store.CancelBatch(r.Context(), *body.BatchID)
+	} else {
+		stopped, err = a.Store.CancelGenerations(r.Context(), body.IDs)
+	}
+	if err != nil {
+		a.Log.Error("cancel generations", "err", err)
+		writeErr(w, http.StatusInternalServerError, "could not stop those takes")
+		return
+	}
+
+	// A running take stops at its next heartbeat rather than instantly, so the
+	// caller is told what it asked for rather than what has already happened.
+	writeJSON(w, http.StatusOK, map[string]any{"canceled": stopped})
+}

@@ -70,6 +70,7 @@ func (a *API) Router() http.Handler {
 			r.Get("/{id}/events", a.streamGeneration)
 			r.Get("/{id}/audio", a.getAudio)
 			r.Post("/{id}/favourite", a.setFavourite)
+			r.Post("/cancel", a.cancelGenerations)
 			r.Post("/delete", a.deleteGenerations)
 		})
 	})

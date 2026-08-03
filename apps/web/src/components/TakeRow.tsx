@@ -33,6 +33,7 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
   const active = current?.id === take.id;
   const ready = take.status === "succeeded";
   const failed = take.status === "failed";
+  const stopped = take.status === "canceled";
 
   return (
     <div
@@ -54,7 +55,7 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
           onClick={() => play(take)} label={`Play ${take.prompt}`}
         />
       ) : (
-        <Sig seed={take.seed} size={40} className={failed ? "opacity-30 grayscale" : "opacity-40"} />
+        <Sig seed={take.seed} size={40} className={failed || stopped ? "opacity-30 grayscale" : "opacity-40"} />
       )}
 
       <span className="min-w-0">
@@ -67,9 +68,11 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
         <span className="mt-px block truncate font-mono text-[0.65rem] text-ink4">
           {failed
             ? (take.error ?? "failed")
-            : ready
-              ? `seed ${take.seed ?? "—"} · ${take.model}`
-              : `${take.message || take.status} · ${Math.round(take.progress * 100)}%`}
+            : stopped
+              ? "stopped before it ran"
+              : ready
+                ? `seed ${take.seed ?? "—"} · ${take.model}`
+                : `${take.message || take.status} · ${Math.round(take.progress * 100)}%`}
         </span>
       </span>
 

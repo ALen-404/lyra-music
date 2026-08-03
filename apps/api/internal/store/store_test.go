@@ -364,3 +364,97 @@ func TestListBatchReturnsTheWholeRun(t *testing.T) {
 		t.Fatalf("the run has %d takes, ListBatch returned %d", len(batch), len(got))
 	}
 }
+
+// `canceled` has been a legal status since the first migration and is handled
+// everywhere downstream — the CLI switches on it, the hub relays it, the prune
+// queries count it — and nothing ever set it. So the one moment a user can act
+// on a batch of eight, between seeing the price and paying it, had nothing
+// behind it.
+func TestCancelStopsOnlyWhatHasNotFinished(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+
+	batch, err := s.CreateBatch(ctx, NewGeneration{
+		Prompt: "cancel probe", Provider: "mock", Model: "sine",
+		DurationSec: 5, Task: "generate",
+	}, 3)
+	if err != nil {
+		t.Fatalf("create batch: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, g := range batch {
+			_, _ = s.Pool.Exec(context.Background(), `delete from generations where id = $1`, g.ID)
+		}
+	})
+
+	// One is already finished; cancelling must not touch it.
+	claimed, err := s.ClaimGeneration(ctx)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := s.SucceedGeneration(ctx, claimed.ID, "generations/x.wav", 5, nil); err != nil {
+		t.Fatalf("succeed: %v", err)
+	}
+
+	stopped, err := s.CancelBatch(ctx, *batch[0].BatchID)
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if stopped != 2 {
+		t.Fatalf("stopped %d takes, want the 2 that had not finished", stopped)
+	}
+
+	for _, g := range batch {
+		after, err := s.GetGeneration(ctx, g.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.ID == claimed.ID {
+			if after.Status != StatusSucceeded {
+				t.Errorf("cancelling threw away a take that had already landed: %q", after.Status)
+			}
+			continue
+		}
+		if after.Status != StatusCanceled {
+			t.Errorf("%s is %q, want canceled", g.ID, after.Status)
+		}
+	}
+
+	// Cancelling again stops nothing, so a caller can be honest about it.
+	if again, err := s.CancelBatch(ctx, *batch[0].BatchID); err != nil || again != 0 {
+		t.Errorf("a second cancel reported %d stopped (err %v)", again, err)
+	}
+}
+
+// A running take stops because its next heartbeat finds the row is no longer
+// `running` — the same fence the reaper uses, which is why the worker needed no
+// new concept for this.
+func TestCancellingARunningTakeCostsItsLease(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+
+	queued(t, s)
+	g, err := s.ClaimGeneration(ctx)
+	if err != nil || g == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if held, err := s.Heartbeat(ctx, g.ID); err != nil || !held {
+		t.Fatalf("a freshly claimed take should hold its lease: %v %v", held, err)
+	}
+
+	if n, err := s.CancelGenerations(ctx, []uuid.UUID{g.ID}); err != nil || n != 1 {
+		t.Fatalf("cancel: %d %v", n, err)
+	}
+
+	held, err := s.Heartbeat(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held {
+		t.Fatal("a cancelled take still holds its lease, so the worker would keep paying for it")
+	}
+	// And the worker cannot write over the cancellation on its way out.
+	if err := s.SucceedGeneration(ctx, g.ID, "generations/x.wav", 5, nil); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("SucceedGeneration on a cancelled row: want ErrLeaseLost, got %v", err)
+	}
+}

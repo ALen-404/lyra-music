@@ -202,7 +202,8 @@ func (w *Worker) process(parent context.Context, g *store.Generation) {
 			return
 		}
 		if errors.Is(err, context.Canceled) {
-			w.Log.Warn("generation abandoned: lease lost", "id", g.ID)
+			// The heartbeat has already logged why, and whoever owns the row now
+			// is responsible for it.
 			return
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -375,16 +376,32 @@ func (w *Worker) heartbeat(ctx context.Context, cancel context.CancelFunc, g *st
 				// so the last beat is not itself the thing that fails.
 				beatCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				held, err := w.Store.Heartbeat(beatCtx, g.ID)
-				stop()
 				if err != nil {
+					stop()
 					w.Log.Warn("lease heartbeat failed", "id", g.ID, "err", err)
 					continue
 				}
 				if !held {
-					w.Log.Warn("lease lost while running", "id", g.ID)
+					// One extra read, only in the case that already went wrong,
+					// so the log says which of the two things happened rather
+					// than leaving an operator to guess.
+					why := "the row is no longer ours"
+					if cur, err := w.Store.GetGeneration(beatCtx, g.ID); err == nil {
+						switch cur.Status {
+						case store.StatusCanceled:
+							why = "stopped by the user"
+						case store.StatusQueued:
+							why = "reaped and requeued: this worker stopped answering"
+						default:
+							why = "the row is now " + cur.Status
+						}
+					}
+					stop()
+					w.Log.Warn("abandoning a running generation", "id", g.ID, "why", why)
 					cancel()
 					return
 				}
+				stop()
 			}
 		}
 	}()
