@@ -55,7 +55,7 @@ function layout(roots: Generation[], kidsOf: (id: string) => Generation[]): { no
 }
 
 export default function LineagePage() {
-  const { takes, loading } = useStore();
+  const { takes, loading, error } = useStore();
   const { play, current, playing } = usePlayer();
 
   const { nodes, height, width, alone } = useMemo(() => {
@@ -97,9 +97,11 @@ export default function LineagePage() {
         <div className="mt-6">
           <Empty
             icon={<GitBranch size={20} />}
-            title="No lineage yet"
+            title={error ? "Nothing to show" : "No lineage yet"}
             body={
-              alone > 0
+              error
+                ? "The archive is still there; this screen just cannot read it. See the banner above."
+              : alone > 0
                 ? `${alone} take${alone === 1 ? " has" : "s have"} nothing rolled from ${alone === 1 ? "it" : "them"} yet. Roll one again, or extend it, and the descendant shows up here joined to its source.`
                 : "Roll a take again, or extend one, and the descendant shows up here joined to its source."
             }

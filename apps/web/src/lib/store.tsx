@@ -127,6 +127,19 @@ function toRuns(takes: Generation[]): Run[] {
   });
 }
 
+/*
+ * How many progress streams may be open at once.
+ *
+ * Three, not eight. The default install serves the API over plain HTTP on its
+ * own origin, so the browser allows six connections to it and an SSE stream
+ * holds one for the whole generation — leaving room for the requests the rest
+ * of the app needs to make while a batch runs.
+ */
+const maxStreams = 3;
+
+/** How often unfinished takes are re-read when a stream is not carrying them. */
+const pollInterval = 4000;
+
 const Ctx = createContext<Store | null>(null);
 
 export function useStore(): Store {
@@ -195,11 +208,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const streams = useRef(new Map<string, () => void>());
   useEffect(() => {
     const live = streams.current;
-    for (const take of takes) {
-      if (isTerminal(take.status) || live.has(take.id)) continue;
-      live.set(
+
+    // Newest first, and capped. The API is served over plain HTTP on its own
+    // origin in the default install, so the browser is on HTTP/1.1 with six
+    // connections per origin — and an SSE stream holds one open for the whole
+    // generation. Eight takes therefore pinned every slot: the last two never
+    // connected, and every other request to that origin queued behind a stream
+    // that would not close for minutes. Counters froze, starring hung, and
+    // pressing play produced silence. It looked like the instance had locked up.
+    //
+    // Whatever is not streamed is covered by the poll below, which is slower
+    // and always correct.
+    const unfinished = takes.filter((t) => !isTerminal(t.status));
+    for (const take of unfinished.slice(0, maxStreams)) {
+      if (live.has(take.id)) continue;
+
+      const close = streamGeneration(
         take.id,
-        streamGeneration(take.id, (e) => {
+        (e) => {
           setTakes((prev) =>
             prev.map((t) => (t.id === e.id ? { ...t, ...e } : t)),
           );
@@ -216,9 +242,51 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               .catch(() => {});
             void getLibrary().then(setLibrary).catch(() => {});
           }
-        }),
+        },
+        () => {
+          // EventSource retries a dropped connection but not a failed
+          // handshake: a 502 from a restarting API, or a 401 from an expired
+          // session, closes it for good. Dropping the entry lets the effect
+          // above open it again on the next change, and the poll below covers
+          // the gap if the API is still down.
+          live.delete(take.id);
+        },
       );
+      live.set(take.id, close);
     }
+  }, [takes]);
+
+  /*
+   * A slow poll while anything is unfinished.
+   *
+   * The streams are the fast path and this is the one that cannot fail. Before
+   * it existed, a browser that lost its streams — an API restart, an OOM kill,
+   * two seconds of 502 from a proxy — showed every take stuck at "queued · 0%"
+   * forever, on every route, with no error and nothing to click. Only a hard
+   * refresh recovered, and nothing told the user to try one.
+   */
+  useEffect(() => {
+    const unfinished = takes.filter((t) => !isTerminal(t.status));
+    if (unfinished.length === 0) return;
+
+    const id = setInterval(() => {
+      for (const take of unfinished) {
+        void getGeneration(take.id)
+          .then((fresh) =>
+            setTakes((prev) =>
+              prev.map((t) =>
+                // Only if something moved, so a poll that changes nothing does
+                // not re-render every screen every ten seconds.
+                t.id === fresh.id && (t.status !== fresh.status || t.progress !== fresh.progress)
+                  ? fresh
+                  : t,
+              ),
+            ),
+          )
+          .catch(() => {});
+      }
+    }, pollInterval);
+    return () => clearInterval(id);
   }, [takes]);
 
   useEffect(() => {

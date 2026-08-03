@@ -27,7 +27,7 @@ const FILTERS: { key: FilterKey; label: string; hint: string }[] = [
 ];
 
 export default function LibraryPage() {
-  const { takes, library, loading, prune, hasMore, loadingMore, loadMore } = useStore();
+  const { takes, library, loading, error, prune, hasMore, loadingMore, loadMore } = useStore();
   const { setQueue } = usePlayer();
   const toast = useToast();
 
@@ -180,11 +180,13 @@ export default function LibraryPage() {
       ) : shown.length === 0 ? (
         <Empty
           icon={<Music size={20} />}
-          title={takes.length === 0 ? "Nothing here yet" : "Nothing matches"}
+          title={error ? "Nothing to show" : takes.length === 0 ? "Nothing here yet" : "Nothing matches"}
           body={
-            takes.length === 0
-              ? "Every take you generate lands here with its seed, its recipe and whatever the model reported about it."
-              : "Loosen a filter, or clear the search."
+            error
+              ? "The library is still there; this screen just cannot read it. See the banner above."
+              : takes.length === 0
+                ? "Every take you generate lands here with its seed, its recipe and whatever the model reported about it."
+                : "Loosen a filter, or clear the search."
           }
           action={
             takes.length > 0 && (
