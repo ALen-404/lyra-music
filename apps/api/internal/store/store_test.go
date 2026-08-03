@@ -164,17 +164,45 @@ func TestAVeryLongProviderErrorIsStillRecorded(t *testing.T) {
 
 // Two processes booting together used to race the check-then-apply and one
 // exited into a restart loop.
+//
+// Deliberately run on a two-connection pool with four callers. An advisory lock
+// belongs to a session, so every waiter holds a connection while it blocks — and
+// the first version of this fix did the migrating back on the pool, where the
+// winner could find every connection taken by the waiters and deadlock against
+// them. A roomy pool hides that; this does not.
 func TestMigrateIsSafeToRunConcurrently(t *testing.T) {
-	s := testStore(t)
-	ctx := context.Background()
+	url := os.Getenv("LYRA_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("set LYRA_TEST_DATABASE_URL to run store tests against a real Postgres")
+	}
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
 
-	errs := make(chan error, 4)
+	ctx := context.Background()
+	s, err := Open(ctx, url+sep+"pool_max_conns=2")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	// Closed in the background on purpose. Close waits for every in-flight
+	// connection to come back, and if the thing under test has deadlocked they
+	// never do — cleanup would inherit the hang and turn a clean failure into a
+	// CI job that runs until GitHub's six-hour timeout.
+	defer func() { go s.Close() }()
+
+	done := make(chan error, 4)
 	for i := 0; i < 4; i++ {
-		go func() { errs <- s.Migrate(ctx) }()
+		go func() { done <- s.Migrate(ctx) }()
 	}
 	for i := 0; i < 4; i++ {
-		if err := <-errs; err != nil {
-			t.Fatalf("concurrent migrate: %v", err)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("concurrent migrate: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("concurrent Migrate deadlocked: a waiter is holding the connection the winner needs")
 		}
 	}
 }

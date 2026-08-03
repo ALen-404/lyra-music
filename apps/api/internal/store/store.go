@@ -52,6 +52,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 	// `--scale api=2`, a rolling restart, or an api+worker split, since both
 	// roles call this — both saw "not applied", both opened a transaction, and
 	// the loser exited with a duplicate-relation error into a restart loop.
+	//
+	// Everything below runs on this one connection rather than on the pool. An
+	// advisory lock belongs to a session, so waiters hold a pool connection
+	// each while they block; going back to the pool for the actual work means
+	// the winner can find every connection taken by the waiters and deadlock
+	// against them. Holding one connection start to finish cannot.
 	conn, err := s.Pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire connection for migrations: %w", err)
@@ -66,7 +72,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		_, _ = conn.Exec(context.WithoutCancel(ctx), `select pg_advisory_unlock($1)`, migrationLockID)
 	}()
 
-	_, err = s.Pool.Exec(ctx, `
+	_, err = conn.Exec(ctx, `
 		create table if not exists schema_migrations (
 			version    text primary key,
 			applied_at timestamptz not null default now()
@@ -89,7 +95,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 	for _, name := range names {
 		var exists bool
-		err := s.Pool.QueryRow(ctx,
+		err := conn.QueryRow(ctx,
 			`select exists(select 1 from schema_migrations where version = $1)`, name,
 		).Scan(&exists)
 		if err != nil {
@@ -104,7 +110,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return err
 		}
 
-		tx, err := s.Pool.Begin(ctx)
+		tx, err := conn.Begin(ctx)
 		if err != nil {
 			return err
 		}
