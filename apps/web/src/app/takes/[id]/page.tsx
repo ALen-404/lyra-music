@@ -3,7 +3,7 @@
 import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, Copy, Download, RotateCw, Square, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, Download, Pencil, RotateCw, Square, Star, Trash2 } from "lucide-react";
 import {
   audioUrl,
   detectedOf,
@@ -256,6 +256,13 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             <button type="button" className="btn btn-sm" onClick={rollAgain}>
               <RotateCw size={13} /> Roll again
             </button>
+            {/* Roll again keeps everything and moves the seed. This keeps
+                everything and lets you move one field, which is the loop this
+                product is for and the one it did not have — README has
+                described it as shipped since v0.2. */}
+            <Link href={`/?from=${take.id}`} className="btn btn-sm">
+              <Pencil size={13} /> Start from this
+            </Link>
             {(["extend", "repaint", "cover"] as const)
               .filter((t) => modelSupports(model, t))
               .map((t) => (

@@ -59,7 +59,9 @@ goes to a volume on disk. No Redis, no Python, no object store, no GPU required.
 **Several takes, grouped and comparable.** One recipe, several seeds, under the
 prompt that produced them. Two verbs that promise only what they deliver: *Roll
 again* (same recipe, new seed) and *Start from this* (the recipe back in the
-form, change one field).
+form, change one field — and the new take records where it came from, so the
+change is visible in the lineage rather than looking like it appeared from
+nowhere).
 
 **A recipe you can read and re-run.** Every take carries its seed, its full
 input, and what the provider reported — including the prompt an LM rewrote

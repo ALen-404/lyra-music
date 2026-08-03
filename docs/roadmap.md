@@ -59,7 +59,10 @@ otherwise every take in the batch would be identical.
 The history groups takes by batch under the prompt that produced them. Each take
 carries its seed, a re-roll marker when it has a parent, and two buttons:
 **Roll again** (same recipe, new seed, `parent_id` set) and **Start from this**
-(loads the full recipe back into the form so one field can be changed). A
+(`/?from=<take>` loads the full recipe back into the form so one field can be
+changed). The second was described here as shipped for two releases while
+`recipeOf()` sat exported with zero callers; it exists now, carries the
+provider knobs across, and sets `parent_id` like the first. A
 collapsed *Recipe* disclosure lists the stored fields alongside what the provider
 reported, with a copy button.
 
