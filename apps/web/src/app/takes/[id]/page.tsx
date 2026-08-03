@@ -57,7 +57,7 @@ type Tab = (typeof TABS)[number];
  */
 export default function TakePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { takeById, modelOf, childrenOf, runById, queue, toggleFavourite, remove, rename, stop, loading, fetchTake } =
+  const { takeById, modelOf, childrenOf, runById, catalog, queue, toggleFavourite, remove, rename, stop, loading, fetchTake } =
     useStore();
   const { play, current, playing, time, seek } = usePlayer();
   const toast = useToast();
@@ -100,6 +100,33 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
     return chain;
   }, [take, takeById]);
 
+  /*
+   * Which model performs a verb on this take.
+   *
+   * A generated take is acted on by the model that made it. An imported one was
+   * made by nobody, so it borrows the first configured model that can do the
+   * job — "cover this track I brought" means "generate with the model I have,
+   * using this audio as the source". Without this the verbs never render on an
+   * import, which would make importing pointless.
+   *
+   * Above the early return, because a hook after one is a hook that is called
+   * on some renders and not others — which is a crash, not a subtlety.
+   */
+  const generatedBy = take ? modelOf(take) : null;
+  const imported = take?.provider === "import";
+  const actingModel = useMemo(() => {
+    if (!take) return null;
+    if (generatedBy) return { provider: take.provider, model: take.model, caps: generatedBy };
+    for (const entry of catalog) {
+      for (const m of entry.models) {
+        if ((m.tasks ?? []).length > 0) {
+          return { provider: entry.provider, model: m.id, caps: m };
+        }
+      }
+    }
+    return null;
+  }, [take, generatedBy, catalog]);
+
   if (!take) {
     return (
       <div className="pane">
@@ -110,7 +137,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
     );
   }
 
-  const model = modelOf(take);
+  const model = actingModel?.caps ?? null;
   const detected = detectedOf(take);
   const reported = reportedOf(take);
   const kids = childrenOf(take.id);
@@ -157,7 +184,10 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
     }
     void derive(
       {
-        prompt: take!.prompt, lyrics: take!.lyrics, provider: take!.provider, model: take!.model,
+        prompt: take!.prompt || (take!.name ?? "the audio I brought"),
+        lyrics: take!.lyrics,
+        provider: actingModel!.provider,
+        model: actingModel!.model,
         durationSec: requested ?? 15, task, sourceId: take!.id, count: 1,
         // Carried through like rollAgain does: an extension generated without
         // the tempo and key its source was generated at is a continuation of
@@ -212,7 +242,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
       )}
 
       <div className="flex flex-wrap items-start gap-5">
-        <Sig seed={take.seed} size={132} className="rounded-4" />
+        <Sig seed={take.seed} from={take.id} size={132} className="rounded-4" />
         <div className="min-w-[260px] flex-1">
           {/* The prompt titles a run; up to eight takes share it exactly. A
               take gets a name of its own the moment anyone wants to tell two
@@ -234,11 +264,23 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
               {take.prompt}
             </p>
           )}
+          {/* An import says what it is. No seed, no model, no recipe — because
+              nothing was rolled, and printing "seed —" beside a model name it
+              never had would read as a generated take with missing data. */}
           <p className="sub tnum font-mono">
-            seed {take.seed ?? "—"} · {take.model} · {take.provider}
-            {take.durationSec ? ` · ${Math.round(take.durationSec)}s` : ""}
-            {take.qualityRetries > 0 && ` · ${take.qualityRetries} reroll${take.qualityRetries > 1 ? "s" : ""}`}
+            {imported
+              ? `you brought this${take.durationSec ? ` · ${Math.round(take.durationSec)}s` : ""}`
+              : `seed ${take.seed ?? "—"} · ${take.model} · ${take.provider}` +
+                (take.durationSec ? ` · ${Math.round(take.durationSec)}s` : "") +
+                (take.qualityRetries > 0
+                  ? ` · ${take.qualityRetries} reroll${take.qualityRetries > 1 ? "s" : ""}`
+                  : "")}
           </p>
+          {imported && actingModel && (
+            <p className="mt-1 font-mono text-[0.65rem] text-ink3">
+              the verbs below will run on {actingModel.model} · {actingModel.provider}
+            </p>
+          )}
 
           {/*
             * Three groups, because nine buttons in one flat row have no
@@ -274,16 +316,22 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-            <button type="button" className="btn btn-sm" onClick={rollAgain}>
-              <RotateCw size={13} /> Roll again
-            </button>
+            {/* Rolling again means "same recipe, new seed". An import has no
+                recipe and no seed, so there is nothing to roll. */}
+            {!imported && (
+              <button type="button" className="btn btn-sm" onClick={rollAgain}>
+                <RotateCw size={13} /> Roll again
+              </button>
+            )}
             {/* Roll again keeps everything and moves the seed. This keeps
                 everything and lets you move one field, which is the loop this
                 product is for and the one it did not have — README has
                 described it as shipped since v0.2. */}
-            <Link href={`/?from=${take.id}`} className="btn btn-sm">
-              <Pencil size={13} /> Start from this
-            </Link>
+            {!imported && (
+              <Link href={`/?from=${take.id}`} className="btn btn-sm">
+                <Pencil size={13} /> Start from this
+              </Link>
+            )}
             {(["extend", "repaint", "cover"] as const)
               .filter((t) => modelSupports(model, t))
               .map((t) => (

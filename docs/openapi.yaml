@@ -373,6 +373,47 @@ paths:
               schema: { $ref: "#/components/schemas/Generation" }
         "404": { description: No such take }
 
+  /api/generations/import:
+    post:
+      tags: [library]
+      summary: Record a file you already have as a take
+      description: |
+        Multipart. The audio arrives under `file`; an optional `name` overrides
+        the filename as the take's title.
+
+        It becomes an ordinary take, so every verb that works on one works on
+        this: extend it, redo a part of it, cover it, compare it, export it.
+        A parallel "upload" entity would mean teaching six screens and four
+        endpoints about a second thing that is, in every way that matters, the
+        same thing.
+
+        The row never looks generated. `provider` is `import`, there is no seed
+        and no recipe, and `meta` carries what Lyra measured about the file
+        rather than what a provider reported — because nothing was rolled.
+
+        The same audio assertions the worker runs on a generated take run here:
+        an empty or undecodable file is refused at the moment the user can act
+        on it rather than a minute later inside a provider.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                name: { type: string }
+      responses:
+        "201":
+          description: The imported take
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Generation" }
+        "400": { description: No file, or the file is empty }
+        "413": { description: Over the 200 MB limit }
+        "415": { description: Not an audio format Lyra stores }
+
   /api/generations/cancel:
     post:
       tags: [generation]

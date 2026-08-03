@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Pause, Play } from "lucide-react";
-import { signature } from "@/lib/signature";
+import { identity, signature } from "@/lib/signature";
 
 /**
  * A take's signature mark, rendered client-side.
@@ -12,19 +12,27 @@ import { signature } from "@/lib/signature";
  * states occupy the same box, so nothing moves.
  */
 export function Sig({
-  seed, size, fill = false, className = "",
+  seed, size, fill = false, from, className = "",
 }: {
   seed?: number;
   /** Drawn at this many CSS pixels. With `fill`, still the resolution. */
   size: number;
   /** Stretch to the container instead of sitting at `size`. */
   fill?: boolean;
+  /**
+   * An id to draw from when there is no seed, which is the case for a take
+   * somebody brought in. The mark then identifies the file rather than
+   * claiming a recipe — an empty grey square in a column of marks reads as a
+   * broken take, not an imported one.
+   */
+  from?: string;
   className?: string;
 }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
-    setSrc(seed === undefined ? "" : signature(seed, size));
-  }, [seed, size]);
+    const n = seed ?? (from ? identity(from) : undefined);
+    setSrc(n === undefined ? "" : signature(n, size));
+  }, [seed, from, size]);
 
   return (
     // eslint-disable-next-line @next/next/no-img-element
@@ -48,7 +56,7 @@ export function Sig({
  * hover, so it stays out of the way until it is the current take.
  */
 export function SigPlay({
-  seed, size, playing, active, onClick, label,
+  seed, size, playing, active, onClick, label, from,
 }: {
   seed?: number;
   size: number;
@@ -56,6 +64,8 @@ export function SigPlay({
   active: boolean;
   onClick: () => void;
   label: string;
+  /** Stands in for the seed on a take somebody brought in. */
+  from?: string;
 }) {
   return (
     <button
@@ -64,7 +74,7 @@ export function SigPlay({
       aria-label={label}
       className="group relative z-10 shrink-0 rounded-3"
     >
-      <Sig seed={seed} size={size} />
+      <Sig seed={seed} from={from} size={size} />
       <span
         data-on={active}
         className="absolute inset-0 grid place-items-center rounded-3 bg-[rgba(6,6,8,0.5)] text-white opacity-0 transition-opacity duration-[var(--m-1)] ease-[var(--ease-out)] group-hover:opacity-100 group-hover:duration-[var(--m-0)] group-focus-visible:opacity-100 data-[on=true]:opacity-100"

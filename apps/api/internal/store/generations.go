@@ -459,6 +459,56 @@ func clampError(cause error) string {
 		fmt.Sprint(len(msg)) + " bytes)"
 }
 
+// Imported is a file the user brought, recorded as a take.
+//
+// A take rather than a new kind of object, so every verb that already works on
+// a take works on this one: repaint it, extend it, compare it, export it, hang
+// derivations off it. The alternative — a parallel "upload" entity — would mean
+// teaching six screens and four endpoints about a second thing that is, in
+// every way that matters, the same thing.
+//
+// What it must never do is look generated. There is no seed, no model and no
+// recipe, because nothing here was rolled; the provider is "import" and the row
+// says so everywhere it is shown.
+type Imported struct {
+	Name        string
+	AudioKey    string
+	DurationSec float64
+	// Meta records what Lyra measured about the file, since the usual source of
+	// that — a provider's own report — does not exist for something a person
+	// dragged in.
+	Meta map[string]any
+}
+
+// ImportGeneration records a brought-in file as a finished take.
+func (s *Store) ImportGeneration(ctx context.Context, in Imported) (*Generation, error) {
+	meta := in.Meta
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		raw = []byte(`{}`)
+	}
+
+	name := strings.TrimSpace(in.Name)
+	var namePtr *string
+	if name != "" {
+		namePtr = &name
+	}
+
+	// params is empty on purpose: there was no request. Storing a duration here
+	// would make it look like something was asked for.
+	return scanGeneration(s.Pool.QueryRow(ctx, `
+		insert into generations
+			(name, prompt, lyrics, provider, model, params, status, progress,
+			 message, audio_key, duration_sec, meta, task)
+		values ($1, '', '', 'import', 'upload', '{}'::jsonb, $2, 100,
+			 'imported', $3, $4, $5, 'generate')
+		returning `+generationCols,
+		namePtr, StatusSucceeded, in.AudioKey, in.DurationSec, raw))
+}
+
 // SetName renames a take, or clears the name when given nothing but spaces.
 //
 // Empty is stored as null: "never named" and "named, then cleared" are the same

@@ -64,7 +64,7 @@ export function Compare({ takes }: { takes: Generation[] }) {
                 : "border-[var(--hairline)] text-ink2 hover:bg-s2 hover:text-ink"
             }`}
           >
-            <Sig seed={t.seed} size={22} />
+            <Sig seed={t.seed} from={t.id} size={22} />
             <span className="font-mono text-[0.71875rem]">{i + 1}</span>
             {on && playing && <span className="eq" aria-hidden><i /><i /><i /></span>}
           </button>

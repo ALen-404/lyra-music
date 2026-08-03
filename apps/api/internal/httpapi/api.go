@@ -74,6 +74,7 @@ func (a *API) Router() http.Handler {
 			r.Post("/{id}/favourite", a.setFavourite)
 			r.Post("/{id}/name", a.setName)
 			r.Post("/cancel", a.cancelGenerations)
+			r.Post("/import", a.importAudio)
 			r.Post("/delete", a.deleteGenerations)
 		})
 	})

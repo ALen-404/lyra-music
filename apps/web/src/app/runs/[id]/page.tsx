@@ -313,7 +313,7 @@ function Slot({ take, index }: { take: Generation; index: number }) {
         style={{ ["--i" as string]: index }}
       >
         <div className="flex items-center gap-3">
-          <Sig seed={take.seed} size={48} className="opacity-25 grayscale" />
+          <Sig seed={take.seed} from={take.id} size={48} className="opacity-25 grayscale" />
           <div className="min-w-0 flex-1">
             <p className="font-mono text-[0.6875rem] text-ink3">seed {take.seed ?? "—"}</p>
             <p className="mt-1 font-mono text-[0.71875rem] text-ink3">
@@ -332,7 +332,7 @@ function Slot({ take, index }: { take: Generation; index: number }) {
         style={{ ["--i" as string]: index }}
       >
         <div className="flex items-center gap-3">
-          <Sig seed={take.seed} size={48} className="opacity-25 grayscale-[0.7] transition-[opacity,filter] duration-[var(--m-4)] ease-[var(--ease-out)]" />
+          <Sig seed={take.seed} from={take.id} size={48} className="opacity-25 grayscale-[0.7] transition-[opacity,filter] duration-[var(--m-4)] ease-[var(--ease-out)]" />
           <div className="min-w-0 flex-1">
             <p className="font-mono text-[0.6875rem] text-ink3">seed {take.seed ?? "—"}</p>
             <p className="mt-1 font-mono text-[0.71875rem] text-ink2">
@@ -362,7 +362,7 @@ function Slot({ take, index }: { take: Generation; index: number }) {
     >
       <div className="flex items-center gap-3">
         <SigPlay
-          seed={take.seed} size={48} active={active} playing={active && playing}
+          seed={take.seed} from={take.id} size={48} active={active} playing={active && playing}
           onClick={() => play(take)} label={`Play take ${index + 1}`}
         />
         <div className="min-w-0 flex-1">
