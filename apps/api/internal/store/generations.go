@@ -513,6 +513,29 @@ func (s *Store) RequeueForQuality(ctx context.Context, id uuid.UUID, reason stri
 	return tag.RowsAffected() == 1, nil
 }
 
+// Queue is how much work is waiting, which is the number that says whether the
+// worker is actually moving.
+type Queue struct {
+	Queued  int `json:"queued"`
+	Running int `json:"running"`
+	// OldestQueuedSec is how long the oldest waiting take has waited. A queue of
+	// three is fine; a queue of three whose oldest is an hour old is a wedge.
+	OldestQueuedSec *float64 `json:"oldestQueuedSec,omitempty"`
+}
+
+func (s *Store) QueueDepth(ctx context.Context) (Queue, error) {
+	var q Queue
+	err := s.Pool.QueryRow(ctx, `
+		select
+			count(*) filter (where status = $1),
+			count(*) filter (where status = $2),
+			extract(epoch from now() - min(created_at) filter (where status = $1))
+		from generations
+		where status in ($1, $2)`, StatusQueued, StatusRunning,
+	).Scan(&q.Queued, &q.Running, &q.OldestQueuedSec)
+	return q, err
+}
+
 // Usage is spend so far this calendar month, against the operator's own key.
 type Usage struct {
 	Since        time.Time `json:"since"`

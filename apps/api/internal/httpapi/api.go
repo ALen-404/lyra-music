@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 
+	"github.com/ALen-404/lyra-music/apps/api/internal/build"
 	"github.com/ALen-404/lyra-music/apps/api/internal/events"
 	"github.com/ALen-404/lyra-music/apps/api/internal/presets"
 	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
@@ -78,12 +79,26 @@ func (a *API) Router() http.Handler {
 	return r
 }
 
+// health is the one endpoint that is unauthenticated and that everything
+// already calls, so it is where "what is running, and is the queue moving?"
+// belongs. A container that is up while the queue has not drained in an hour is
+// the failure mode an operator cannot otherwise see: nothing restarts, nothing
+// logs, and takes simply stop finishing.
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	if err := a.Store.Pool.Ping(r.Context()); err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unreachable")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+
+	body := map[string]any{"status": "ok", "version": build.String()}
+	if q, err := a.Store.QueueDepth(r.Context()); err == nil {
+		body["queued"] = q.Queued
+		body["running"] = q.Running
+		if q.OldestQueuedSec != nil {
+			body["oldestQueuedSec"] = int(*q.OldestQueuedSec)
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {

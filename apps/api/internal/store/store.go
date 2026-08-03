@@ -8,6 +8,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -19,6 +20,9 @@ var migrationFS embed.FS
 
 type Store struct {
 	Pool *pgxpool.Pool
+	// Log is optional and used only by Migrate, so a slow upgrade narrates
+	// itself instead of looking like a hung boot.
+	Log *slog.Logger
 }
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
@@ -38,6 +42,10 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 }
 
 func (s *Store) Close() { s.Pool.Close() }
+
+// SetLogger lets Migrate narrate itself. Optional: the store is otherwise silent
+// and every caller of it reports its own errors.
+func (s *Store) SetLogger(l *slog.Logger) { s.Log = l }
 
 // migrationLockID is arbitrary. Any two processes agreeing on the same number
 // serialise against each other, which is the whole requirement.
@@ -108,6 +116,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 		body, err := migrationFS.ReadFile("migrations/" + name)
 		if err != nil {
 			return err
+		}
+		// Logged before, not after: a migration that takes four minutes should
+		// look like work in progress rather than a hung boot.
+		if s.Log != nil {
+			s.Log.Info("applying migration", "name", name)
 		}
 
 		tx, err := conn.Begin(ctx)

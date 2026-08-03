@@ -40,7 +40,15 @@ paths:
   /api/health:
     get:
       tags: [server]
-      summary: Liveness, including a database ping
+      summary: What is running, and whether the queue is moving
+      description: |
+        Unauthenticated, because it is what a container orchestrator and an
+        operator's own monitoring call.
+
+        `queued` and `oldestQueuedSec` are the pair that matters: a queue of
+        three is normal, and a queue of three whose oldest has waited an hour is
+        a worker that has stopped — which nothing else surfaces, since the
+        container is up and nothing is logging.
       security: []
       responses:
         "200":
@@ -51,6 +59,15 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: ok }
+                  version:
+                    type: string
+                    example: v0.3.0 (a1b2c3d)
+                    description: '"dev" for a local build.'
+                  queued: { type: integer }
+                  running: { type: integer }
+                  oldestQueuedSec:
+                    type: integer
+                    description: Absent when nothing is queued.
         "503": { description: The database is unreachable }
 
   /api/session:

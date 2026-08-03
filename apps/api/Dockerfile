@@ -15,7 +15,16 @@ COPY apps/api/go.mod apps/api/go.sum ./
 RUN go mod download
 
 COPY apps/api/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/lyra-api ./cmd/lyra-api
+
+# Stamped so /api/health and the boot log can say what is running. Without it an
+# operator six months in cannot name the build in a bug report.
+ARG LYRA_VERSION=dev
+ARG LYRA_COMMIT=""
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags="-s -w \
+      -X github.com/ALen-404/lyra-music/apps/api/internal/build.Version=${LYRA_VERSION} \
+      -X github.com/ALen-404/lyra-music/apps/api/internal/build.Commit=${LYRA_COMMIT}" \
+    -o /out/lyra-api ./cmd/lyra-api
 
 # Stage the runtime directories here, because distroless has no shell to mkdir
 # with. Docker seeds a fresh named volume from the image's contents at that

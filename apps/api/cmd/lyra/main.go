@@ -31,6 +31,7 @@ usage:
   lyra generate [flags]                queue takes
   lyra list [-n N]                     recent takes
   lyra export -o FILE [ids...]         download a zip of audio and recipes
+  lyra doctor                          check the instance and find takes whose audio is gone
 
 environment:
   LYRA_URL     server address (default http://127.0.0.1:8080)
@@ -55,6 +56,8 @@ func main() {
 		err = cmdGenerate(os.Args[2:])
 	case "list":
 		err = cmdList(os.Args[2:])
+	case "doctor":
+		err = cmdDoctor(os.Args[2:])
 	case "export":
 		err = cmdExport(os.Args[2:])
 	case "-h", "--help", "help":
@@ -76,6 +79,26 @@ func baseURL() string {
 		return strings.TrimSuffix(v, "/")
 	}
 	return "http://127.0.0.1:8080"
+}
+
+// probe issues a request without treating a non-2xx as a failure, because for
+// doctor the status line is the answer rather than an error.
+func probe(method, path string) (int, error) {
+	req, err := http.NewRequest(method, baseURL()+path, nil)
+	if err != nil {
+		return 0, err
+	}
+	if token := os.Getenv("LYRA_TOKEN"); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return 0, err
+	}
+	// Not read: closing early aborts the transfer, which matters when the
+	// alternative is downloading the whole library to check it exists.
+	resp.Body.Close()
+	return resp.StatusCode, nil
 }
 
 // do issues one request, attaching the shared secret when the server has one.
@@ -345,4 +368,95 @@ func derefStr(v *string) string {
 		return ""
 	}
 	return *v
+}
+
+// cmdDoctor answers the question a restore leaves open.
+//
+// The record and the audio live in two volumes and are only valid as a matched
+// pair. Restore the database alone and every row still says "succeeded" while
+// every play returns 404 — a catalogue of nothing, with no way to tell which
+// takes lost their audio. This is that way.
+//
+// It also prints what an operator would otherwise have to guess at: which build
+// is running, and whether the queue is actually moving.
+func cmdDoctor(args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ExitOnError)
+	limit := fs.Int("n", 1000, "how many takes to check")
+	fs.Parse(args)
+
+	resp, err := do(http.MethodGet, "/api/health", nil)
+	if err != nil {
+		return fmt.Errorf("the server is not answering at %s: %w", baseURL(), err)
+	}
+	var health struct {
+		Status          string `json:"status"`
+		Version         string `json:"version"`
+		Queued          int    `json:"queued"`
+		Running         int    `json:"running"`
+		OldestQueuedSec int    `json:"oldestQueuedSec"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&health)
+	resp.Body.Close()
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("server    %s at %s\n", health.Version, baseURL())
+	fmt.Printf("queue     %d queued, %d running", health.Queued, health.Running)
+	if health.OldestQueuedSec > 60 {
+		// A queue of three is fine. A queue of three whose oldest has waited an
+		// hour is a worker that stopped, which nothing else surfaces.
+		fmt.Printf("  ⚠ the oldest has waited %dm", health.OldestQueuedSec/60)
+	}
+	fmt.Println()
+
+	resp, err = do(http.MethodGet, fmt.Sprintf("/api/generations?limit=%d", *limit), nil)
+	if err != nil {
+		return err
+	}
+	var takes []struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		Prompt string `json:"prompt"`
+		Seed   *int64 `json:"seed"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&takes)
+	resp.Body.Close()
+	if err != nil {
+		return err
+	}
+
+	var checked int
+	var missing []string
+	for _, t := range takes {
+		if t.Status != "succeeded" {
+			continue
+		}
+		checked++
+		status, err := probe(http.MethodGet, "/api/generations/"+t.ID+"/audio")
+		if err != nil {
+			return err
+		}
+		if status == http.StatusNotFound {
+			seed := "—"
+			if t.Seed != nil {
+				seed = fmt.Sprint(*t.Seed)
+			}
+			missing = append(missing, fmt.Sprintf("  %s  seed %s  %s", t.ID, seed, t.Prompt))
+		}
+	}
+
+	fmt.Printf("audio     %d of %d finished takes checked\n", checked-len(missing), checked)
+	if len(missing) == 0 {
+		fmt.Println("          every take can be played")
+		return nil
+	}
+
+	fmt.Printf("\n%d take(s) have a row but no audio:\n", len(missing))
+	for _, line := range missing {
+		fmt.Println(line)
+	}
+	fmt.Println("\nTheir recipes are intact, so they can be rolled again. If this")
+	fmt.Println("follows a restore, the audio volume was not restored with the database.")
+	return fmt.Errorf("%d take(s) are missing their audio", len(missing))
 }

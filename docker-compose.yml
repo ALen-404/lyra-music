@@ -42,6 +42,13 @@ services:
       retries: 10
 
   api:
+    # `image` as well as `build`, so `docker compose pull` works and a version
+    # can be pinned. Without it the only upgrade was `git pull && up --build`,
+    # which runs a full Next.js production build inside the container — on a 2 GB
+    # VPS or a Raspberry-class box that OOMs or takes twenty minutes — and there
+    # was no way to go back to the version that worked yesterday, because the
+    # only "version" was whatever the git checkout happened to be.
+    image: ${LYRA_IMAGE_PREFIX:-ghcr.io/alen-404}/lyra-api:${LYRA_VERSION:-latest}
     build:
       # Root context so the Dockerfile can copy presets/ alongside the source.
       context: .
@@ -92,6 +99,7 @@ services:
       - "${LYRA_BIND:-127.0.0.1}:${LYRA_API_PORT:-8080}:8080"
 
   web:
+    image: ${LYRA_IMAGE_PREFIX:-ghcr.io/alen-404}/lyra-web:${LYRA_VERSION:-latest}
     build:
       context: .
       dockerfile: apps/web/Dockerfile

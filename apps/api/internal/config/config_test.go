@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 // The exposure guard is the loudest safety promise this project makes, and it
 // spent a release turned off in the only deployment anybody runs — a hardcoded
@@ -140,6 +144,69 @@ func TestLoopbackHost(t *testing.T) {
 	} {
 		if got := loopbackHost(host); got != want {
 			t.Errorf("loopbackHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+// A value that was set but does not parse used to behave exactly like one that
+// was never set, and nothing logged the resolved configuration — so an operator
+// who wrote LYRA_ALLOW_UNAUTHENTICATED=yes had a security control quietly not
+// taking effect, with a clean boot as their only evidence either way.
+func TestAnUnusableValueIsRefusedRatherThanIgnored(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"LYRA_WORKER_CONCURRENCY", "eight"},
+		{"LYRA_WORKER_CONCURRENCY", "0"},
+		{"LYRA_MAX_ATTEMPTS", "-1"},
+		{"LYRA_ALLOW_UNAUTHENTICATED", "yes"},
+		{"S3_USE_SSL", "sure"},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://lyra@localhost/lyra")
+			t.Setenv("LYRA_ADDR", "127.0.0.1:8080")
+			t.Setenv(tc.key, tc.value)
+
+			_, err := Load()
+			if err == nil {
+				t.Fatalf("%s=%q was accepted and silently ignored", tc.key, tc.value)
+			}
+			if !strings.Contains(err.Error(), tc.key) {
+				t.Errorf("the refusal does not name the variable: %v", err)
+			}
+		})
+	}
+}
+
+// And an unset variable is not a bad value.
+func TestDefaultsStillApply(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://lyra@localhost/lyra")
+	t.Setenv("LYRA_ADDR", "127.0.0.1:8080")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("a config with nothing but a database url was refused: %v", err)
+	}
+	if c.WorkerConcurrency != 4 || c.MaxAttempts != 3 {
+		t.Errorf("defaults did not apply: concurrency=%d attempts=%d",
+			c.WorkerConcurrency, c.MaxAttempts)
+	}
+}
+
+// Every duration must be usable. A zero is an already-expired context, and one
+// unassigned field turned "give migrations more room" into a container that
+// failed before its first statement and restarted every two seconds.
+func TestEveryTimeoutIsNonZero(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://lyra@localhost/lyra")
+	t.Setenv("LYRA_ADDR", "127.0.0.1:8080")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]time.Duration{
+		"JobTimeout":       c.JobTimeout,
+		"MigrationTimeout": c.MigrationTimeout,
+	} {
+		if d <= 0 {
+			t.Errorf("%s is %v — a zero duration is an expired context, not an absent limit", name, d)
 		}
 	}
 }

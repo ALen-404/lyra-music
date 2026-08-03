@@ -61,6 +61,14 @@ type Config struct {
 	// Empty means no authentication, which is only safe on a loopback bind.
 	AccessPassword string
 
+	// AllowUnauthenticated waives the refusal below, for the real case of
+	// something in front already handling authentication.
+	//
+	// Read here rather than inside checkExposure so it is validated like every
+	// other variable: it used to be the one env read outside Load, which meant
+	// writing "yes" instead of "true" disabled a security control silently.
+	AllowUnauthenticated bool
+
 	Storage StorageKind
 	DataDir string
 
@@ -94,31 +102,37 @@ type Config struct {
 	// that accepted a task and then went quiet from owning a worker slot
 	// forever.
 	JobTimeout time.Duration
+
+	// MigrationTimeout bounds schema migrations. Generous, because an index over
+	// a year of takes is slow and being killed halfway is worse than waiting.
+	MigrationTimeout time.Duration
 }
 
 func Load() (*Config, error) {
 	c := &Config{
-		Role:              Role(env("LYRA_ROLE", "all")),
-		Addr:              env("LYRA_ADDR", "127.0.0.1:8080"),
-		PublishedBind:     env("LYRA_PUBLISHED_BIND", ""),
-		DatabaseURL:       env("DATABASE_URL", ""),
-		CORSOrigins:       splitCSV(env("LYRA_CORS_ORIGINS", "http://localhost:3000")),
-		AccessPassword:    env("LYRA_ACCESS_PASSWORD", ""),
-		Storage:           StorageKind(env("LYRA_STORAGE", string(StorageFS))),
-		DataDir:           env("LYRA_DATA_DIR", "./data/audio"),
-		PresetsDir:        env("LYRA_PRESETS_DIR", "./presets"),
-		S3Endpoint:        env("S3_ENDPOINT", ""),
-		S3Bucket:          env("S3_BUCKET", "lyra"),
-		S3AccessKey:       env("S3_ACCESS_KEY", ""),
-		S3SecretKey:       env("S3_SECRET_KEY", ""),
-		S3UseSSL:          envBool("S3_USE_SSL", false),
-		ReplicateToken:    env("REPLICATE_API_TOKEN", ""),
-		ACEStepURL:        strings.TrimSuffix(env("LYRA_ACESTEP_URL", ""), "/"),
-		ACEStepToken:      env("ACESTEP_API_KEY", ""),
-		ACEStepTasks:      parseTasks(env("LYRA_ACESTEP_TASKS", "")),
-		WorkerConcurrency: envInt("LYRA_WORKER_CONCURRENCY", 4),
-		MaxAttempts:       envInt("LYRA_MAX_ATTEMPTS", 3),
-		JobTimeout:        time.Duration(envInt("LYRA_JOB_TIMEOUT_MINUTES", 60)) * time.Minute,
+		Role:                 Role(env("LYRA_ROLE", "all")),
+		Addr:                 env("LYRA_ADDR", "127.0.0.1:8080"),
+		PublishedBind:        env("LYRA_PUBLISHED_BIND", ""),
+		DatabaseURL:          env("DATABASE_URL", ""),
+		CORSOrigins:          splitCSV(env("LYRA_CORS_ORIGINS", "http://localhost:3000")),
+		AccessPassword:       env("LYRA_ACCESS_PASSWORD", ""),
+		AllowUnauthenticated: envBool("LYRA_ALLOW_UNAUTHENTICATED", false),
+		Storage:              StorageKind(env("LYRA_STORAGE", string(StorageFS))),
+		DataDir:              env("LYRA_DATA_DIR", "./data/audio"),
+		PresetsDir:           env("LYRA_PRESETS_DIR", "./presets"),
+		S3Endpoint:           env("S3_ENDPOINT", ""),
+		S3Bucket:             env("S3_BUCKET", "lyra"),
+		S3AccessKey:          env("S3_ACCESS_KEY", ""),
+		S3SecretKey:          env("S3_SECRET_KEY", ""),
+		S3UseSSL:             envBool("S3_USE_SSL", false),
+		ReplicateToken:       env("REPLICATE_API_TOKEN", ""),
+		ACEStepURL:           strings.TrimSuffix(env("LYRA_ACESTEP_URL", ""), "/"),
+		ACEStepToken:         env("ACESTEP_API_KEY", ""),
+		ACEStepTasks:         parseTasks(env("LYRA_ACESTEP_TASKS", "")),
+		WorkerConcurrency:    envInt("LYRA_WORKER_CONCURRENCY", 4),
+		MaxAttempts:          envInt("LYRA_MAX_ATTEMPTS", 3),
+		JobTimeout:           time.Duration(envInt("LYRA_JOB_TIMEOUT_MINUTES", 60)) * time.Minute,
+		MigrationTimeout:     time.Duration(envInt("LYRA_MIGRATION_TIMEOUT_MINUTES", 30)) * time.Minute,
 	}
 
 	if c.DatabaseURL == "" {
@@ -147,6 +161,13 @@ func Load() (*Config, error) {
 		}
 	}
 
+	// Before the exposure guard: a typo in the override must not be reported as
+	// the refusal it was meant to waive.
+	if len(badValues) > 0 {
+		problems := badValues
+		badValues = nil
+		return nil, fmt.Errorf("refusing to start: %s", strings.Join(problems, "; "))
+	}
 	if err := c.checkExposure(); err != nil {
 		return nil, err
 	}
@@ -198,7 +219,7 @@ func (c *Config) checkExposure() error {
 		return nil
 	}
 
-	if c.AccessPassword == "" && !envBool("LYRA_ALLOW_UNAUTHENTICATED", false) {
+	if c.AccessPassword == "" && !c.AllowUnauthenticated {
 		return fmt.Errorf(
 			"refusing to start: %s is reachable from outside this machine and "+
 				"LYRA_ACCESS_PASSWORD is not set. The API holds your provider token "+
@@ -255,18 +276,40 @@ func env(k, def string) string {
 	return def
 }
 
+// badValues collects variables that were set to something unusable, so Load can
+// refuse with all of them named at once rather than one restart at a time.
+//
+// Silently falling back to the default meant a value that was set behaved
+// exactly like one that was never set: LYRA_WORKER_CONCURRENCY=eight merely
+// confused, but LYRA_ALLOW_UNAUTHENTICATED=yes is a security control quietly
+// not taking effect, and the operator's only evidence either way was that the
+// service started — which it did regardless.
+var badValues []string
+
 func envInt(k string, def int) int {
-	if v, err := strconv.Atoi(env(k, "")); err == nil && v > 0 {
-		return v
+	raw := env(k, "")
+	if raw == "" {
+		return def
 	}
-	return def
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		badValues = append(badValues, fmt.Sprintf("%s=%q is not a positive whole number", k, raw))
+		return def
+	}
+	return v
 }
 
 func envBool(k string, def bool) bool {
-	if v, err := strconv.ParseBool(env(k, "")); err == nil {
-		return v
+	raw := env(k, "")
+	if raw == "" {
+		return def
 	}
-	return def
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		badValues = append(badValues, fmt.Sprintf("%s=%q is not true or false", k, raw))
+		return def
+	}
+	return v
 }
 
 func splitCSV(s string) []string {
