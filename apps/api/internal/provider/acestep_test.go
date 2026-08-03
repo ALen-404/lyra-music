@@ -25,6 +25,40 @@ type fakeACEStep struct {
 	// seedValue is what the server says it actually used. Empty means the
 	// existing fixtures' 4242, which matches what those tests ask for.
 	seedValue string
+
+	// What arrived on a multipart request: every form field as a string, and
+	// how many bytes of source audio the file part actually carried.
+	lastFields      map[string]string
+	lastSourceBytes int
+}
+
+// readMultipart records the form the way the server sees it, so a test can
+// assert that the audio arrived rather than that Lyra meant to send it.
+func (f *fakeACEStep) readMultipart(t *testing.T, r *http.Request) {
+	t.Helper()
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		t.Fatalf("the request was not readable as multipart: %v", err)
+	}
+
+	f.lastFields = map[string]string{}
+	f.lastInput = map[string]any{}
+	for k, v := range r.MultipartForm.Value {
+		if len(v) > 0 {
+			f.lastFields[k] = v[0]
+			f.lastInput[k] = v[0]
+		}
+	}
+
+	f.lastSourceBytes = 0
+	if files := r.MultipartForm.File["src_audio"]; len(files) > 0 {
+		file, err := files[0].Open()
+		if err != nil {
+			t.Fatalf("open the uploaded part: %v", err)
+		}
+		defer file.Close()
+		body, _ := io.ReadAll(file)
+		f.lastSourceBytes = len(body)
+	}
 }
 
 // seedOrDefault lets a test say "the server used a different seed than you
@@ -49,7 +83,14 @@ func (f *fakeACEStep) server(t *testing.T) *httptest.Server {
 	})
 
 	mux.HandleFunc("/release_task", func(w http.ResponseWriter, r *http.Request) {
-		json.NewDecoder(r.Body).Decode(&f.lastInput)
+		// Multipart when audio is being sent, JSON otherwise — both, because a
+		// fake that only reads one of them cannot tell whether the file part
+		// arrived, which is the whole assertion.
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			f.readMultipart(t, r)
+		} else {
+			json.NewDecoder(r.Body).Decode(&f.lastInput)
+		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{"task_id": "task-1", "status": "queued", "queue_position": 1},
 		})
@@ -235,45 +276,111 @@ func TestModelsIsSafeUnderConcurrency(t *testing.T) {
 	}
 }
 
-// The provider never uploaded req.Source, so a repaint or a cover was generated
-// from the prompt alone and stored as derived from a take whose bytes were
-// never sent. Nothing downstream could catch it: fifteen seconds of unrelated
-// audio passes every assertion Lyra makes about output.
-func TestACEStepRefusesTasksItCannotHonour(t *testing.T) {
+// The verbs this provider spent a release refusing.
+//
+// It refused because it never uploaded req.Source: the server generated from
+// the prompt alone and Lyra stored the result as derived from a take whose
+// bytes it had never seen. The blocking unknown — which field, which transport
+// — is answered by ACE-Step's own API reference: multipart, file part
+// `src_audio`, every other parameter as an ordinary form field beside it.
+func TestAudioTasksSendTheSourceAndTheRightTaskType(t *testing.T) {
+	for _, tc := range []struct {
+		task     Task
+		wantType string
+		check    func(*testing.T, map[string]string)
+	}{
+		{task: TaskRepaint, wantType: "repaint", check: func(t *testing.T, f map[string]string) {
+			// The API's names, not the repaint_start/repaint_end this client
+			// used to send, which the server does not accept.
+			if f["repainting_start"] != "2" || f["repainting_end"] != "6" {
+				t.Errorf("range sent as %q–%q", f["repainting_start"], f["repainting_end"])
+			}
+			if _, wrong := f["repaint_start"]; wrong {
+				t.Error("still sending repaint_start, which is not a parameter")
+			}
+		}},
+		// ACE-Step has no "extend" task type. Continuation is `complete`, and
+		// sending the Lyra verb name was sending a value the server rejects.
+		{task: TaskExtend, wantType: "complete"},
+		{task: TaskCover, wantType: "cover"},
+	} {
+		t.Run(string(tc.task), func(t *testing.T) {
+			f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+			srv := f.server(t)
+			defer srv.Close()
+
+			a := NewACEStep(srv.URL, "", []Task{TaskExtend, TaskRepaint, TaskCover})
+			const body = "not really audio, but bytes"
+
+			res, err := a.Generate(context.Background(), Request{
+				Prompt: "warm pad", DurationSec: 15, Task: tc.task,
+				RangeStartSec: 2, RangeEndSec: 6,
+				Source: func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader(body)), nil
+				},
+			}, func(Progress) {})
+			if err != nil {
+				t.Fatalf("%s was refused: %v", tc.task, err)
+			}
+			defer res.Audio.Close()
+
+			if f.lastFields["task_type"] != tc.wantType {
+				t.Errorf("task_type = %q, want %q", f.lastFields["task_type"], tc.wantType)
+			}
+			if f.lastSourceBytes != len(body) {
+				t.Errorf("sent %d source bytes, want %d — the audio did not reach the server",
+					f.lastSourceBytes, len(body))
+			}
+			// The row says what went over the wire, so it can be re-issued and
+			// checked rather than taken on trust.
+			if res.Meta["sourceBytesSent"] != int64(len(body)) {
+				t.Errorf("meta.sourceBytesSent = %v", res.Meta["sourceBytesSent"])
+			}
+			if res.Meta["taskType"] != tc.wantType {
+				t.Errorf("meta.taskType = %v", res.Meta["taskType"])
+			}
+			if tc.check != nil {
+				tc.check(t, f.lastFields)
+			}
+		})
+	}
+}
+
+// An empty source would let the server generate from the prompt alone and
+// return something the length check accepts — the exact shape of the
+// fabricated derivation this provider used to produce.
+func TestAnEmptySourceIsRefusedRatherThanSent(t *testing.T) {
 	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
 	srv := f.server(t)
 	defer srv.Close()
 
-	a := NewACEStep(srv.URL, "", []Task{TaskExtend, TaskRepaint, TaskCover})
+	a := NewACEStep(srv.URL, "", []Task{TaskCover})
+	_, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Task: TaskCover,
+		Source: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("")), nil
+		},
+	}, func(Progress) {})
 
-	for _, task := range []Task{TaskExtend, TaskRepaint, TaskCover} {
-		t.Run(string(task), func(t *testing.T) {
-			opened := false
-			_, err := a.Generate(context.Background(), Request{
-				Prompt: "warm pad", DurationSec: 15, Task: task,
-				Source: func(context.Context) (io.ReadCloser, error) {
-					opened = true
-					return io.NopCloser(strings.NewReader("")), nil
-				},
-			}, func(Progress) {})
-
-			if err == nil {
-				t.Fatal("accepted a task whose source audio it does not send")
-			}
-			if !strings.Contains(err.Error(), string(task)) {
-				t.Errorf("the refusal does not name the task: %v", err)
-			}
-			if opened {
-				t.Error("opened the source without sending it")
-			}
-		})
+	if err == nil {
+		t.Fatal("an empty source was accepted, so nothing was derived from anything")
 	}
+	if !strings.Contains(err.Error(), "empty") {
+		t.Errorf("the failure does not say what was wrong: %v", err)
+	}
+}
 
-	// Plain generation is untouched.
-	if _, err := a.Generate(context.Background(), Request{
-		Prompt: "warm pad", DurationSec: 15, Task: TaskGenerate,
-	}, func(Progress) {}); err != nil {
-		t.Fatalf("plain generation broke: %v", err)
+func TestAnAudioTaskWithNoSourceIsRefused(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", []Task{TaskRepaint})
+	_, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Task: TaskRepaint,
+	}, func(Progress) {})
+	if err == nil {
+		t.Fatal("a repaint with no source audio was accepted")
 	}
 }
 

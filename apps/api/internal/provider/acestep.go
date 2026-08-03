@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -283,30 +284,38 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 	if req.Model != "" {
 		input["model"] = req.Model
 	}
+	/*
+	 * Everything but plain generation acts on a take's audio, and ACE-Step's
+	 * vocabulary is not Lyra's.
+	 *
+	 * Its task types are text2music, cover, repaint, lego, extract and complete.
+	 * There is no "extend" — this client was sending one, which is not a value
+	 * the server accepts. Continuation is `complete`, and the range fields are
+	 * `repainting_start` / `repainting_end`, not the `repaint_start` /
+	 * `repaint_end` that was being sent.
+	 */
 	if req.Task.ActsOnAudio() {
-		// Refused rather than attempted, because attempting it silently lies.
-		//
-		// This provider has never uploaded req.Source — it posts the task name
-		// and, for a repaint, two offsets, and the server generates from the
-		// prompt alone. Lyra then stored the result with task='repaint' and
-		// source_id pointing at a take whose bytes were never sent, and the
-		// audio assertions could not tell: fifteen seconds of unrelated audio
-		// is fifteen seconds of audio. A refused verb is recoverable. A
-		// fabricated lineage row is not, and this product's whole claim is that
-		// the record says what the model actually did.
-		//
-		// LYRA_ACESTEP_TASKS is what turns these on, and its own documentation
-		// invites an operator to set it "once your server handles them" — which
-		// is true of their server and false of this client.
-		return nil, &APIError{
-			Provider: "acestep",
-			Phase:    "submitting",
-			Raw: fmt.Sprintf("acestep: %s needs the source audio and Lyra does not "+
-				"upload it yet, so the result would not be derived from the take you "+
-				"picked. Unset %s from LYRA_ACESTEP_TASKS, or use the offline model, "+
-				"which does implement this.", req.Task, req.Task),
+		if req.Source == nil {
+			return nil, &APIError{Provider: "acestep", Phase: "submitting",
+				Raw: fmt.Sprintf("acestep: %s needs the source take's audio and none was given", req.Task)}
 		}
+		switch req.Task {
+		case TaskRepaint:
+			input["task_type"] = "repaint"
+			input["repainting_start"] = req.RangeStartSec
+			input["repainting_end"] = req.RangeEndSec
+		case TaskExtend:
+			input["task_type"] = "complete"
+		case TaskCover:
+			input["task_type"] = "cover"
+		default:
+			return nil, &APIError{Provider: "acestep", Phase: "submitting",
+				Raw: fmt.Sprintf("acestep: no task type for %q", req.Task)}
+		}
+	} else {
+		input["task_type"] = "text2music"
 	}
+
 	if req.Seed != nil {
 		input["seed"] = *req.Seed
 		// Without this the seed is ignored. ACE-Step's own parameter table says
@@ -327,7 +336,19 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 	}
 
 	onProgress(Progress{Percent: 5, Message: "submitting to acestep"})
-	raw, err := a.post(ctx, "/release_task", input, "submitting")
+
+	// Multipart when there is audio to send, JSON otherwise. The server takes
+	// a server-side path as an alternative, but that is a trap for the shape
+	// this product actually runs in: Lyra is in a container and the GPU box is
+	// somewhere else, so there is no path they both agree on.
+	var raw []byte
+	var sentBytes int64
+	var err error
+	if req.Task.ActsOnAudio() {
+		raw, sentBytes, err = a.postAudio(ctx, "/release_task", input, req.Source, "submitting")
+	} else {
+		raw, err = a.post(ctx, "/release_task", input, "submitting")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +380,7 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 		switch res.Status {
 		case 1:
 			onProgress(Progress{Percent: 92, Message: "downloading audio"})
-			return a.download(ctx, res, req)
+			return a.download(ctx, res, req, wire{input: input, sourceBytes: sentBytes})
 		case 2:
 			return nil, &APIError{Provider: "acestep", Phase: "generating",
 				Raw: firstNonEmpty(res.Error, "the server reported a failed task")}
@@ -466,7 +487,17 @@ func decodeAceResult(entry json.RawMessage) (*aceResult, error) {
 
 // asked is the generation request, carried here so the seed the server reports
 // can be checked against the one Lyra sent rather than merely recorded.
-func (a *ACEStep) download(ctx context.Context, res *aceResult, asked Request) (*Result, error) {
+// wire is what actually went over the connection, kept so the stored row is a
+// description of the request rather than of the intent behind it. A take whose
+// meta names the task type, the coordinates and the number of source bytes sent
+// can be re-issued by hand with curl and checked; one that only names Lyra's own
+// verb cannot.
+type wire struct {
+	input       map[string]any
+	sourceBytes int64
+}
+
+func (a *ACEStep) download(ctx context.Context, res *aceResult, asked Request, sent wire) (*Result, error) {
 	requestedSec := asked.DurationSec
 	if res.File == "" {
 		return nil, &APIError{Provider: "acestep", Phase: "downloading",
@@ -499,6 +530,19 @@ func (a *ACEStep) download(ctx context.Context, res *aceResult, asked Request) (
 	}
 	if asked.Seed != nil {
 		meta["requestedSeed"] = *asked.Seed
+	}
+	if t, ok := sent.input["task_type"]; ok {
+		meta["taskType"] = t
+	}
+	if sent.sourceBytes > 0 {
+		// The one fact that distinguishes a real derivation from a generation
+		// wearing its label: audio was sent, and this much of it.
+		meta["sourceBytesSent"] = sent.sourceBytes
+		for _, k := range []string{"repainting_start", "repainting_end"} {
+			if v, ok := sent.input[k]; ok {
+				meta[k] = v
+			}
+		}
 	}
 
 	/*
@@ -576,6 +620,59 @@ func (a *ACEStep) get(ctx context.Context, path string) ([]byte, error) {
 	}
 	a.authorise(req)
 	return a.send(req, "reading "+path)
+}
+
+// postAudio sends the same parameters as post, plus the source take's bytes as
+// the file part the server calls `src_audio`. Every other value goes in the
+// same request as an ordinary form field.
+func (a *ACEStep) postAudio(
+	ctx context.Context, path string, body map[string]any,
+	source func(context.Context) (io.ReadCloser, error), phase string,
+) ([]byte, int64, error) {
+	audio, err := source(ctx)
+	if err != nil {
+		return nil, 0, fmt.Errorf("open the source take's audio: %w", err)
+	}
+	defer audio.Close()
+
+	// Buffered rather than streamed with an io.Pipe: a take is tens of
+	// megabytes, the server is on the local network, and a pipe would trade
+	// that memory for a second goroutine and a harder failure path.
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+
+	for k, v := range body {
+		if err := form.WriteField(k, fmt.Sprint(v)); err != nil {
+			return nil, 0, err
+		}
+	}
+	part, err := form.CreateFormFile("src_audio", "source.wav")
+	if err != nil {
+		return nil, 0, err
+	}
+	sent, err := io.Copy(part, audio)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read the source take's audio: %w", err)
+	}
+	// Nothing arrived. Sending an empty part would let the server generate from
+	// the prompt alone and return something the length check would accept — the
+	// exact shape of the fabricated derivation this provider used to produce.
+	if sent == 0 {
+		return nil, 0, &APIError{Provider: "acestep", Phase: phase,
+			Raw: "the source take's audio was empty, so nothing would have been derived from it"}
+	}
+	if err := form.Close(); err != nil {
+		return nil, 0, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.BaseURL+path, &buf)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	a.authorise(req)
+	raw, err := a.send(req, phase)
+	return raw, sent, err
 }
 
 func (a *ACEStep) post(ctx context.Context, path string, body any, phase string) ([]byte, error) {
