@@ -219,7 +219,16 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             {take.qualityRetries > 0 && ` · ${take.qualityRetries} reroll${take.qualityRetries > 1 ? "s" : ""}`}
           </p>
 
-          <div className="mt-3.5 flex flex-wrap gap-1.5">
+          {/*
+            * Three groups, because nine buttons in one flat row have no
+            * hierarchy — Delete sat beside Play at identical weight, which is
+            * exactly backwards for the one action that cannot be undone.
+            *
+            * Listen · make something from this · keep it. Delete is pushed to
+            * the far end, styled as a quiet icon until you are over it.
+            */}
+          <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button" className="btn btn-primary btn-sm"
               disabled={take.status !== "succeeded"}
@@ -241,6 +250,9 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
                 <Square size={12} fill="currentColor" /> Stop
               </button>
             )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
             <button type="button" className="btn btn-sm" onClick={rollAgain}>
               <RotateCw size={13} /> Roll again
             </button>
@@ -257,6 +269,9 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
                     : TASK_LABELS[t]}
                 </button>
               ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button" className="btn btn-sm" aria-pressed={take.favourite}
               onClick={() =>
@@ -284,11 +299,15 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             >
               Export with recipe
             </button>
+            </div>
+
             {/* The only delete this product offered was "everything unstarred",
                 which is the right *bulk* delete and not an argument against
-                removing one thing. */}
+                removing one thing. Kept at the far end and quiet, because it is
+                the one action here that cannot be undone. */}
             <button
-              type="button" className="btn btn-sm text-ink3 hover:text-bad"
+              type="button" title="Delete this take and its audio"
+              className="icon-btn ml-auto text-ink3 hover:bg-transparent hover:text-bad"
               onClick={() => {
                 const kids = childrenOf(take.id).length;
                 const ok = window.confirm(
@@ -308,7 +327,8 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
                   .catch((err) => toast.bad(err instanceof Error ? err.message : "delete failed"));
               }}
             >
-              <Trash2 size={13} /> Delete
+              <Trash2 size={14} />
+              <span className="sr-only">Delete</span>
             </button>
           </div>
         </div>
@@ -318,6 +338,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
         <div className="mt-6">
           <Waveform
             url={audioUrl(take.id)}
+            seed={take.seed}
             tone={take.task === "generate" ? "gen" : "src"}
             active={active}
             currentTime={time}
