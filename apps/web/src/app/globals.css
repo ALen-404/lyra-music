@@ -594,3 +594,16 @@ body {
     color: var(--color-warn);
   }
 }
+
+/* Toasts rise into place, and never re-animate on re-render because each one
+   is keyed by an id that only appears once. */
+@keyframes toast {
+  from {
+    opacity: 0;
+    transform: translateY(var(--m-travel));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

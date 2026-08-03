@@ -225,8 +225,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiFavourite(id, next);
       void getLibrary().then(setLibrary).catch(() => {});
-    } catch {
+    } catch (err) {
       setTakes((prev) => prev.map((t) => (t.id === id ? { ...t, favourite: !next } : t)));
+      // Put the star back, then let the caller say so. Reverting silently
+      // looks like the click never landed.
+      throw err;
     }
   }, []);
 

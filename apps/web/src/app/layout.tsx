@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import { PlayerProvider } from "@/lib/player";
 import { StoreProvider } from "@/lib/store";
+import { ToastProvider } from "@/components/shell/Toasts";
 import { Shell } from "@/components/shell/Shell";
 import "./globals.css";
 
@@ -68,7 +69,9 @@ export default function RootLayout({
         */}
         <StoreProvider>
           <PlayerProvider>
-            <Shell>{children}</Shell>
+            <ToastProvider>
+              <Shell>{children}</Shell>
+            </ToastProvider>
           </PlayerProvider>
         </StoreProvider>
       </body>

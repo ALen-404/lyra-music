@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
+import { useToast } from "@/components/shell/Toasts";
 import { Sig } from "@/components/Sig";
 import { Waveform } from "@/components/Waveform";
 import { TakeRow } from "@/components/TakeRow";
@@ -35,6 +36,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
   const { id } = use(params);
   const { takeById, modelOf, childrenOf, runById, queue, toggleFavourite, loading } = useStore();
   const { play, current, playing, time, seek } = usePlayer();
+  const toast = useToast();
   const [tab, setTab] = useState<Tab>("reported");
   const [copied, setCopied] = useState(false);
 
@@ -74,20 +76,42 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
   const requested =
     typeof take.params?.durationSec === "number" ? take.params.durationSec : take.durationSec;
 
+  /**
+   * Queue something derived from this take, and say where it went.
+   *
+   * The new take lands on a screen you are not looking at, so without the
+   * toast a click has no visible effect — and a failed click looks exactly
+   * like a successful one.
+   */
+  async function derive(input: Parameters<typeof queue>[0], said: string) {
+    try {
+      const [created] = await queue(input);
+      toast.ok(said, created ? { href: `/takes/${created.id}`, label: "Open" } : undefined);
+    } catch (err) {
+      toast.bad(err instanceof Error ? err.message : "could not queue that");
+    }
+  }
+
   /** Same recipe, new seed. The only axis that moves is the one we say moves. */
   function rollAgain() {
-    void queue({
-      prompt: take!.prompt, lyrics: take!.lyrics, provider: take!.provider, model: take!.model,
-      durationSec: requested ?? 15, parentId: take!.id, count: 1, params: take!.params,
-    });
+    void derive(
+      {
+        prompt: take!.prompt, lyrics: take!.lyrics, provider: take!.provider, model: take!.model,
+        durationSec: requested ?? 15, parentId: take!.id, count: 1, params: take!.params,
+      },
+      "Rolled again with a new seed.",
+    );
   }
 
   /** Act on this take's audio rather than its recipe. */
   function act(task: Task) {
-    void queue({
-      prompt: take!.prompt, lyrics: take!.lyrics, provider: take!.provider, model: take!.model,
-      durationSec: requested ?? 15, task, sourceId: take!.id, count: 1,
-    });
+    void derive(
+      {
+        prompt: take!.prompt, lyrics: take!.lyrics, provider: take!.provider, model: take!.model,
+        durationSec: requested ?? 15, task, sourceId: take!.id, count: 1,
+      },
+      `Queued: ${TASK_LABELS[task as Exclude<Task, "generate">].toLowerCase()}.`,
+    );
   }
 
   function copyRecipe() {
@@ -101,7 +125,8 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
           null, 2,
         ),
       )
-      .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); });
+      .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); })
+      .catch(() => toast.bad("The browser would not give this page the clipboard."));
   }
 
   return (
@@ -157,7 +182,11 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
               ))}
             <button
               type="button" className="btn btn-sm" aria-pressed={take.favourite}
-              onClick={() => void toggleFavourite(take.id)}
+              onClick={() =>
+                void toggleFavourite(take.id).catch(() =>
+                  toast.bad("Could not change whether this take is kept."),
+                )
+              }
               title="Kept takes survive a prune"
             >
               <Star size={13} className={take.favourite ? "fill-warn text-warn" : ""} />
@@ -168,7 +197,14 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
                 <Download size={13} /> Audio
               </a>
             )}
-            <button type="button" className="btn btn-sm" onClick={() => void exportTakes([take.id])}>
+            <button
+              type="button" className="btn btn-sm"
+              onClick={() =>
+                void exportTakes([take.id])
+                  .then(() => toast.ok("Exported: audio plus its recipe."))
+                  .catch((err) => toast.bad(err instanceof Error ? err.message : "export failed"))
+              }
+            >
               Export with recipe
             </button>
           </div>
@@ -226,11 +262,14 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
               <button
                 type="button" className="btn btn-sm mt-3"
                 onClick={() =>
-                  void queue({
-                    prompt: take.prompt, lyrics: take.lyrics, provider: take.provider,
-                    model: take.model, durationSec: requested ?? 15, parentId: take.id, count: 1,
-                    params: { ...take.params, ...detectedToParams(detected) },
-                  })
+                  void derive(
+                    {
+                      prompt: take.prompt, lyrics: take.lyrics, provider: take.provider,
+                      model: take.model, durationSec: requested ?? 15, parentId: take.id, count: 1,
+                      params: { ...take.params, ...detectedToParams(detected) },
+                    },
+                    "Queued with the reported tempo and key.",
+                  )
                 }
               >
                 Ask for these next time

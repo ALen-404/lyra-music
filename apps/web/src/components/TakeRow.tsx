@@ -5,6 +5,7 @@ import { Star } from "lucide-react";
 import { type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
+import { useToast } from "@/components/shell/Toasts";
 import { Sig, SigPlay } from "@/components/Sig";
 import { Bars } from "@/components/Bars";
 
@@ -27,6 +28,7 @@ export function ago(iso: string): string {
 export function TakeRow({ take, index }: { take: Generation; index?: number }) {
   const { play, current, playing } = usePlayer();
   const { toggleFavourite } = useStore();
+  const toast = useToast();
 
   const active = current?.id === take.id;
   const ready = take.status === "succeeded";
@@ -77,7 +79,11 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
         <span className="hidden sm:inline">{ago(take.createdAt)}</span>
         <button
           type="button"
-          onClick={() => void toggleFavourite(take.id)}
+          onClick={() =>
+            void toggleFavourite(take.id).catch(() =>
+              toast.bad("Could not change whether this take is kept."),
+            )
+          }
           aria-pressed={take.favourite}
           aria-label={take.favourite ? "Unkeep" : "Keep"}
           title={take.favourite ? "Kept — survives a prune" : "Keep"}
