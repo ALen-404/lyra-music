@@ -9,6 +9,7 @@ import { useStore } from "@/lib/store";
 import { useToast } from "@/components/shell/Toasts";
 import { Sig, SigPlay } from "@/components/Sig";
 import { Bars } from "@/components/Bars";
+import { Compare } from "@/components/Compare";
 
 /**
  * One press of Generate, and everything the model reported about it.
@@ -167,6 +168,8 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           </button>
         </div>
       </div>
+
+      <Compare takes={takes} />
 
       <div className="mt-[22px] grid gap-[26px] lg:grid-cols-[340px_1fr]">
         <div className="panel self-start">

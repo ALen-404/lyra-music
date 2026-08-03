@@ -175,6 +175,7 @@ const SHORTCUTS: [string, string][] = [
   ["⌘K", "Command palette"],
   ["G", "Generate"],
   ["Space", "Play / pause"],
+  ["1–8", "Switch to that take, keeping your place"],
   ["C", "Create"],
   ["L", "Library"],
   ["N", "Lineage"],

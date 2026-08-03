@@ -22,6 +22,7 @@ import { useStore } from "@/lib/store";
 import { useToast } from "@/components/shell/Toasts";
 import { Sig } from "@/components/Sig";
 import { Waveform } from "@/components/Waveform";
+import { Compare } from "@/components/Compare";
 import { Rename } from "@/components/Rename";
 import { TakeRow } from "@/components/TakeRow";
 
@@ -360,6 +361,8 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
           </div>
         </div>
       </div>
+
+      {run && run.takes.length > 1 && <Compare takes={run.takes} />}
 
       {take.status === "succeeded" ? (
         <div className="mt-6">

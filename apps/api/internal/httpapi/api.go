@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -448,11 +449,38 @@ func (a *API) getAudio(w http.ResponseWriter, r *http.Request) {
 		ct = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Content-Length", strconv.FormatInt(obj.Size, 10))
-	// Immutable: the object key contains the generation ID and is never reused.
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Set("Accept-Ranges", "none")
 
+	// Immutable: the object key contains the generation ID and is never reused.
+	//
+	// `private` once a password is set, because `public` is an instruction that
+	// a shared cache may store the response and hand it to anyone — and a proxy
+	// with caching in front of a password-protected Lyra would then serve audio
+	// to a request carrying no cookie at all.
+	cache := "public"
+	if a.AccessPassword != "" {
+		cache = "private"
+	}
+	w.Header().Set("Cache-Control", cache+", max-age=31536000, immutable")
+
+	/*
+	 * Range requests, which this route used to refuse outright with
+	 * `Accept-Ranges: none`.
+	 *
+	 * That refusal means a browser cannot seek into a file it has not finished
+	 * downloading — so switching between a run's takes at the same playhead
+	 * landed at 0:00 every time, and scrubbing a long take did nothing until it
+	 * had arrived in full. Both storage backends already hand back a seeker:
+	 * the filesystem an *os.File, S3 a minio object. ServeContent does the rest,
+	 * including conditional requests, which is free given the key is immutable.
+	 */
+	if seeker, ok := obj.Body.(io.ReadSeeker); ok {
+		http.ServeContent(w, r, path.Base(*g.AudioKey), g.CreatedAt, seeker)
+		return
+	}
+
+	// A backend that cannot seek still streams, it just cannot be scrubbed.
+	w.Header().Set("Content-Length", strconv.FormatInt(obj.Size, 10))
+	w.Header().Set("Accept-Ranges", "none")
 	if _, err := io.Copy(w, obj.Body); err != nil {
 		a.Log.Warn("audio stream interrupted", "id", g.ID, "err", err)
 	}

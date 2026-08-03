@@ -306,13 +306,24 @@ paths:
       summary: The audio bytes
       description: |
         Addressed by take id, never by object key, so a client cannot reach an
-        arbitrary path in storage. Range requests are not supported.
+        arbitrary path in storage.
+
+        Range requests are supported when the storage backend can seek, which
+        both shipped backends can. Without them a browser cannot seek into a
+        file it has not finished downloading — scrubbing a long take does
+        nothing until it has fully arrived, and switching between a run's takes
+        at the same playhead lands at zero.
+
+        `Cache-Control` is `private` when the instance has a password, because
+        `public` invites a shared cache to store the response and hand it to a
+        request carrying no cookie.
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "200":
           description: Audio
           content:
             audio/wav: { schema: { type: string, format: binary } }
+        "206": { description: The requested byte range }
         "404": { description: No audio yet, or the object is missing }
 
   /api/generations/{id}/favourite:
