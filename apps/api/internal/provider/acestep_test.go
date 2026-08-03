@@ -22,6 +22,18 @@ type fakeACEStep struct {
 	failTask        bool
 	nestAsString    bool
 	models          []string
+	// seedValue is what the server says it actually used. Empty means the
+	// existing fixtures' 4242, which matches what those tests ask for.
+	seedValue string
+}
+
+// seedOrDefault lets a test say "the server used a different seed than you
+// asked for", which is the case the reconciliation exists to catch.
+func (f *fakeACEStep) seedOrDefault() string {
+	if f.seedValue != "" {
+		return f.seedValue
+	}
+	return "4242"
 }
 
 func (f *fakeACEStep) server(t *testing.T) *httptest.Server {
@@ -54,7 +66,7 @@ func (f *fakeACEStep) server(t *testing.T) *httptest.Server {
 				result = map[string]any{
 					"status":     1,
 					"file":       "/outputs/take.wav",
-					"seed_value": "4242",
+					"seed_value": f.seedOrDefault(),
 					"prompt":     "a caption the planner rewrote",
 					"dit_model":  "acestep-v15-turbo",
 					"lm_model":   "acestep-5Hz-lm-0.6B",
@@ -262,5 +274,173 @@ func TestACEStepRefusesTasksItCannotHonour(t *testing.T) {
 		Prompt: "warm pad", DurationSec: 15, Task: TaskGenerate,
 	}, func(Progress) {}); err != nil {
 		t.Fatalf("plain generation broke: %v", err)
+	}
+}
+
+// The published API returns data.models as objects with a name; this client
+// decoded data as an array of strings. Against that server the unmarshal
+// errored, Models() fell back to the single hardcoded entry, and the operator
+// saw a catalogue with no relationship to what was loaded on their machine —
+// silently, which is the worst way for a fact to be wrong.
+//
+// The fixtures here are the shapes the *documentation* describes, not the ones
+// this client happened to assume. The concurrency test above uses the latter,
+// which is exactly why the suite could not catch this.
+func TestModelListIsReadFromEveryShapeTheServerSends(t *testing.T) {
+	for name, body := range map[string]string{
+		"documented: objects under data.models": `{"data":{"models":[
+			{"name":"acestep-v15-turbo","is_default":true},
+			{"name":"acestep-v15-turbo-shift3","is_default":false}],
+			"default_model":"acestep-v15-turbo"},"code":200}`,
+		"bare strings under models": `{"models":["acestep-v15-turbo","acestep-v15-turbo-shift3"]}`,
+		"bare strings under data":   `{"data":["acestep-v15-turbo","acestep-v15-turbo-shift3"]}`,
+		"objects under data":        `{"data":[{"name":"acestep-v15-turbo"},{"name":"acestep-v15-turbo-shift3"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			names, err := aceModelNames([]byte(body))
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if len(names) != 2 || names[0] != "acestep-v15-turbo" {
+				t.Fatalf("got %v, want the two loaded models", names)
+			}
+		})
+	}
+}
+
+// Same argument for the result envelope: the documentation says data is an
+// array of {task_id, status, result} where result is a JSON-encoded string
+// holding an array; this client was written against a map keyed by task id.
+// One is a version the other has not seen, and settling it needs a GPU box
+// rather than a document — so both have to work.
+func TestResultIsReadFromEitherEnvelope(t *testing.T) {
+	const id = "550e8400-e29b-41d4-a716-446655440000"
+	inner := `{"file":"/v1/audio?path=x.wav","status":1,"prompt":"a rewrite",` +
+		`"seed_value":"12345,67890","dit_model":"acestep-v15-turbo",` +
+		`"metas":{"bpm":120,"keyscale":"C Major"}}`
+
+	for name, body := range map[string]string{
+		"documented: array envelope, result is a JSON string holding an array": `{"data":[
+			{"task_id":"` + id + `","status":1,"result":"[` +
+			`{\"file\":\"/v1/audio?path=x.wav\",\"status\":1,\"prompt\":\"a rewrite\",` +
+			`\"seed_value\":\"12345,67890\",\"dit_model\":\"acestep-v15-turbo\",` +
+			`\"metas\":{\"bpm\":120,\"keyscale\":\"C Major\"}}]"}],"code":200}`,
+		"map envelope, result is an object":     `{"data":{"` + id + `":` + inner + `}}`,
+		"map envelope, result is a JSON string": `{"data":{"` + id + `":` + strconvQuote(inner) + `}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			entry, err := aceEntry([]byte(body), id)
+			if err != nil {
+				t.Fatalf("envelope: %v", err)
+			}
+			if entry == nil {
+				t.Fatal("the task was not found in an envelope that contains it")
+			}
+			res, err := decodeAceResult(entry)
+			if err != nil {
+				t.Fatalf("result: %v", err)
+			}
+			if res.File != "/v1/audio?path=x.wav" {
+				t.Errorf("file = %q", res.File)
+			}
+			if res.SeedValue != "12345,67890" {
+				t.Errorf("seed_value = %q — the seed the model used was not read", res.SeedValue)
+			}
+			if res.DiTModel != "acestep-v15-turbo" {
+				t.Errorf("dit_model = %q", res.DiTModel)
+			}
+		})
+	}
+}
+
+func TestAnUnfinishedTaskIsNotAnError(t *testing.T) {
+	const id = "t-1"
+	// The array envelope carries a status even when there is no result yet.
+	entry, err := aceEntry([]byte(`{"data":[{"task_id":"t-1","status":0,"result":null}]}`), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := decodeAceResult(entry)
+	if err != nil {
+		t.Fatalf("an accepted-but-unfinished task read as an error: %v", err)
+	}
+	if res.Status != 0 {
+		t.Errorf("status = %d, want 0 (still running)", res.Status)
+	}
+
+	// A task the server has not acknowledged yet is simply absent.
+	missing, err := aceEntry([]byte(`{"data":[]}`), id)
+	if err != nil || missing != nil {
+		t.Errorf("an absent task returned (%v, %v), want (nil, nil)", missing, err)
+	}
+}
+
+func strconvQuote(s string) string {
+	out, _ := json.Marshal(s)
+	return string(out)
+}
+
+// The seed reconciliation, which is the point of the whole change.
+//
+// ACE-Step's parameter table documents use_random_seed as defaulting to true
+// and seed as taking effect only when it is false. This client sent the seed
+// and not the flag — so on that reading every take it produced recorded a seed
+// the model never used, while the seed it did use sat in seed_value and nothing
+// compared them.
+//
+// The flag is a fix based on someone else's document. This is the part that
+// checks it on every call.
+func TestASeedTheServerDidNotUseFailsTheTake(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}, seedValue: "999999"}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", nil)
+	seed := int64(4242)
+
+	_, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Seed: &seed,
+	}, func(Progress) {})
+
+	if err == nil {
+		t.Fatal("a take whose seed is not the seed it recorded was accepted")
+	}
+	if !strings.Contains(err.Error(), "999999") || !strings.Contains(err.Error(), "4242") {
+		t.Errorf("the failure does not name both seeds: %v", err)
+	}
+}
+
+func TestAMatchingSeedIsRecordedOnBothSides(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}, seedValue: "4242,777"}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", nil)
+	seed := int64(4242)
+
+	res, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Seed: &seed,
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("a matching seed was rejected: %v", err)
+	}
+	defer res.Audio.Close()
+
+	// Both sides of the comparison are kept, so a reader can see it was made
+	// rather than assumed.
+	if res.Meta["requestedSeed"] != seed {
+		t.Errorf("requestedSeed = %v", res.Meta["requestedSeed"])
+	}
+	if res.Meta["seedUsed"] != "4242,777" {
+		t.Errorf("seedUsed = %v", res.Meta["seedUsed"])
+	}
+
+	// And the request said so: without this flag the server ignores the seed.
+	if f.lastInput["use_random_seed"] != false {
+		t.Errorf("use_random_seed = %v, so the seed was sent and ignored", f.lastInput["use_random_seed"])
+	}
+	if f.lastInput["batch_size"] != float64(1) {
+		t.Errorf("batch_size = %v — the default is 2, so every run paid for two takes and read one",
+			f.lastInput["batch_size"])
 	}
 }

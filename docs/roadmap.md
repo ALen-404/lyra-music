@@ -281,6 +281,22 @@ sequenced behind the editor it feeds.
 
 ## Open questions
 
+- ~~**How does audio reach a local ACE-Step server, and which task types exist?**~~
+  ✅ **Answered from the project's own API reference.** `POST /release_task`,
+  multipart, file part `src_audio` (alias `ctx_audio`); style reference is
+  `reference_audio`. Range is `repainting_start` / `repainting_end`, not the
+  `repaint_start` / `repaint_end` this client was sending. The task types are
+  `text2music`, `cover`, `repaint`, `lego`, `extract`, `complete` — there is no
+  `extend`, which is the value Lyra was sending; continuation is `complete`.
+  Lyric correction is not a separate task type: it is `repaint` or `complete`
+  with a modified `lyrics`.
+
+  Found in the same reading, and worse: `use_random_seed` defaults to **true**,
+  and `seed` is documented as taking effect only when it is false. Lyra sent the
+  seed and not the flag, so every ACE-Step take recorded a seed the model did
+  not use — while the seed it did use sat unread in `seed_value`. Fixed, and now
+  reconciled on every call rather than assumed.
+
 - **What is the real input schema of `lucataco/ace-step`?** Is the style field
   `prompt` or `tags`? If it is `tags`, our default cloud vocal model has been
   silently ignoring style input since day one. Is the seed field `seed` or
