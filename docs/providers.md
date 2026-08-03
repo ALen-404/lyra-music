@@ -187,6 +187,15 @@ so a provider that ignores it never pays to open it. **Only declare what you
 have confirmed works**: the UI hides verbs a model does not advertise, and a
 button that cannot work is worse than an absent one.
 
+**A provider that declares one of these must consume `Request.Source`**, and
+must return an error if it cannot. Ignoring the opener does not fail — the model
+generates from the prompt alone and returns audio of about the right length, so
+the assertions pass and Lyra stores the result with `task='repaint'` and a
+`source_id` pointing at a take whose bytes were never sent. That is a fabricated
+record, which is the one failure this project cannot absorb. The ACE-Step
+provider did exactly this until it was made to refuse; only the offline mock
+consumes the source today.
+
 Set `Model.CostPerRunUSD` when a published price exists. Leave it nil when it
 does not — the UI says "cost unknown" rather than showing a nil as zero, and a
 wrong number is worse than an absent one. Zero means genuinely free, as the

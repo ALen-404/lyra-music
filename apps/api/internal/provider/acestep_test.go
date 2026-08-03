@@ -222,3 +222,45 @@ func TestModelsIsSafeUnderConcurrency(t *testing.T) {
 		t.Errorf("hit the server %d times, want 1", n)
 	}
 }
+
+// The provider never uploaded req.Source, so a repaint or a cover was generated
+// from the prompt alone and stored as derived from a take whose bytes were
+// never sent. Nothing downstream could catch it: fifteen seconds of unrelated
+// audio passes every assertion Lyra makes about output.
+func TestACEStepRefusesTasksItCannotHonour(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", []Task{TaskExtend, TaskRepaint, TaskCover})
+
+	for _, task := range []Task{TaskExtend, TaskRepaint, TaskCover} {
+		t.Run(string(task), func(t *testing.T) {
+			opened := false
+			_, err := a.Generate(context.Background(), Request{
+				Prompt: "warm pad", DurationSec: 15, Task: task,
+				Source: func(context.Context) (io.ReadCloser, error) {
+					opened = true
+					return io.NopCloser(strings.NewReader("")), nil
+				},
+			}, func(Progress) {})
+
+			if err == nil {
+				t.Fatal("accepted a task whose source audio it does not send")
+			}
+			if !strings.Contains(err.Error(), string(task)) {
+				t.Errorf("the refusal does not name the task: %v", err)
+			}
+			if opened {
+				t.Error("opened the source without sending it")
+			}
+		})
+	}
+
+	// Plain generation is untouched.
+	if _, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Task: TaskGenerate,
+	}, func(Progress) {}); err != nil {
+		t.Fatalf("plain generation broke: %v", err)
+	}
+}

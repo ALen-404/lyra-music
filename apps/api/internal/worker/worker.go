@@ -427,7 +427,17 @@ func durationFromParams(raw json.RawMessage) float64 {
 // lyraOwnedParams are stored in the params blob but are not provider-specific
 // knobs: they already reach the provider through dedicated Request fields, and
 // passing them through Extra as well would let them override the mapper.
-var lyraOwnedParams = map[string]bool{"durationSec": true, "seed": true}
+//
+// The API refuses these on the way in now, but rows queued before it did are
+// still in people's databases and are still retried, so the strip stays — and
+// covers the same set, because dropping only durationSec and seed is what let a
+// stored `duration` bypass the cap in the first place.
+var lyraOwnedParams = map[string]bool{
+	"durationSec": true, "duration": true, "seed": true,
+	"model": true, "task": true, "prompt": true, "lyrics": true,
+	"repaint_start": true, "repaint_end": true,
+	"output_format": true, "audio_format": true,
+}
 
 // extraFromParams hands the caller's provider-specific parameters to the
 // provider. Without this the Extra escape hatch documented on Request does not
