@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Copy, RotateCw, Square } from "lucide-react";
+import { ArrowLeft, Check, Copy, Pencil, RotateCw, Square } from "lucide-react";
 import { detectedOf, isTerminal, type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
@@ -158,6 +158,9 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(false)}>
             Run again, new seeds
           </button>
+          <Link href={`/?from=${takes[0].id}`} className="btn btn-sm">
+            <Pencil size={13} /> Start from this
+          </Link>
           <button type="button" className="btn btn-sm" onClick={copyJson}>
             {copied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
             {copied ? "Copied" : "Copy as JSON"}

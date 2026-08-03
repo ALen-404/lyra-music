@@ -413,6 +413,40 @@ export const createGeneration = (input: CreateGenerationInput) =>
     body: JSON.stringify(input),
   });
 
+/**
+ * Everything the create form needs to re-issue this take's request.
+ *
+ * The requested length lives in `params`; the stored `durationSec` is what the
+ * provider actually produced, which differs for a repaint and for any model
+ * that hit its own ceiling. Asking again for what came out rather than what was
+ * asked for would quietly change the recipe.
+ */
+export interface Recipe {
+  prompt: string;
+  lyrics: string;
+  provider: string;
+  model: string;
+  durationSec: number;
+  params: Record<string, unknown>;
+}
+
+export function recipeOf(g: Generation): Recipe {
+  const { durationSec: _requested, ...rest } = g.params ?? {};
+  return {
+    prompt: g.prompt,
+    lyrics: g.lyrics,
+    provider: g.provider,
+    model: g.model,
+    durationSec:
+      typeof g.params?.durationSec === "number"
+        ? g.params.durationSec
+        : (g.durationSec ?? 15),
+    // Lyra's own bookkeeping key is dropped; the provider knobs — bpm,
+    // key_scale, time_signature — are the part worth carrying over.
+    params: rest,
+  };
+}
+
 export const audioUrl = (id: string) => `${API_URL}/api/generations/${id}/audio`;
 
 export interface SessionState {

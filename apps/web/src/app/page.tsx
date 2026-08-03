@@ -2,20 +2,34 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Minus, Plus, Sparkles } from "lucide-react";
-import { estimateLyricsSeconds, type Preset } from "@/lib/api";
+import { estimateLyricsSeconds, recipeOf, type Preset } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
 import { firstRunSeen } from "@/lib/firstRun";
 import { Sig } from "@/components/Sig";
+import { Suspense } from "react";
 import { ago } from "@/components/TakeRow";
 
 const COUNTS = [1, 2, 4, 8];
 
+/*
+ * Create, wrapped because useSearchParams opts the route into client rendering
+ * and Next wants the boundary named.
+ */
 export default function CreatePage() {
+  return (
+    <Suspense>
+      <Create />
+    </Suspense>
+  );
+}
+
+function Create() {
   const router = useRouter();
-  const { catalog, presets, runs, loading, error, queue } = useStore();
+  const params = useSearchParams();
+  const { catalog, presets, runs, loading, error, queue, takeById, fetchTake } = useStore();
   const { setQueue } = usePlayer();
 
   const [prompt, setPrompt] = useState("");
@@ -26,19 +40,51 @@ export default function CreatePage() {
   const [count, setCount] = useState(2);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // Provider knobs carried over from a take, so "change one field" does not
+  // silently drop the tempo and key it was generated at.
+  const [carried, setCarried] = useState<Record<string, unknown> | null>(null);
+  const [from, setFrom] = useState<string | null>(null);
 
-  // Filled in once, from the server's own defaults. Doing it in an effect that
-  // re-runs would overwrite what the user typed every time the store settles.
+  /*
+   * Filled in once. Doing it in an effect that re-runs would overwrite what the
+   * user typed every time the store settles.
+   *
+   * `?from=<take>` wins over the default preset: arriving with a recipe is a
+   * deliberate act, and it must not be stamped over by the starting point the
+   * form falls back to when nobody asked for anything.
+   */
   const seeded = useRef(false);
+  const fromId = params.get("from");
   useEffect(() => {
     if (seeded.current || loading) return;
+
+    if (fromId) {
+      const take = takeById(fromId);
+      if (!take) {
+        // Older than the loaded page. Fetch it before deciding there is
+        // nothing to start from.
+        void fetchTake(fromId);
+        return;
+      }
+      const recipe = recipeOf(take);
+      setPrompt(recipe.prompt);
+      setLyrics(recipe.lyrics);
+      setWordsOpen(recipe.lyrics.trim().length > 0);
+      setSelected(`${recipe.provider}:${recipe.model}`);
+      setDuration(recipe.durationSec);
+      setCarried(Object.keys(recipe.params).length > 0 ? recipe.params : null);
+      setFrom(fromId);
+      seeded.current = true;
+      return;
+    }
+
     const start = presets.find((p) => p.default) ?? presets[0];
     if (start) apply(start);
     const first = catalog[0];
     if (first?.models[0]) setSelected(`${first.provider}:${first.models[0].id}`);
     seeded.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, presets, catalog]);
+  }, [loading, presets, catalog, fromId, takeById, fetchTake]);
 
   // "provider:model" is one value so the two cannot drift apart in state.
   const model = useMemo(() => {
@@ -77,6 +123,9 @@ export default function CreatePage() {
     setLyrics(p.lyrics ?? "");
     setDuration(p.durationSec);
     if (p.lyrics) setWordsOpen(true);
+    // A preset is a fresh start, so it drops whatever a take carried in.
+    setCarried(null);
+    setFrom(null);
   }
 
   async function generate() {
@@ -91,6 +140,10 @@ export default function CreatePage() {
         model: model.id,
         durationSec: duration,
         count,
+        params: carried ?? undefined,
+        // Recorded, so a take started from another is joined to it in lineage
+        // rather than looking like it appeared from nowhere.
+        parentId: from ?? undefined,
       });
       // Straight to the run. What happens next is the thing worth watching,
       // and it has a URL you can send someone.
@@ -141,6 +194,34 @@ export default function CreatePage() {
 
       <div className="pane">
         <h1 className="title" tabIndex={-1}>Create</h1>
+
+        {/* Arriving with a recipe is a deliberate act, so the form says whose
+            it is and offers the way out. Without this the fields are simply
+            mysteriously full. */}
+        {from && (
+          <div className="mt-3 flex flex-wrap items-center gap-2.5 rounded-3 border border-[var(--hairline)] bg-s1 px-3 py-2 text-[0.78125rem] text-ink2">
+            <Sig seed={takeById(from)?.seed} size={22} />
+            <span>
+              Starting from a take you already have — change what you want and
+              generate.
+            </span>
+            {carried && (
+              <span className="font-mono text-[0.65rem] text-ink3">
+                carrying {Object.entries(carried).map(([k, v]) => `${k} ${v}`).join(" · ")}
+              </span>
+            )}
+            <Link href={`/takes/${from}`} className="text-ink3 underline underline-offset-2 hover:text-ink2">
+              open it
+            </Link>
+            <button
+              type="button"
+              onClick={() => { setFrom(null); setCarried(null); router.replace("/"); }}
+              className="ml-auto text-ink3 underline underline-offset-2 hover:text-ink2"
+            >
+              start fresh
+            </button>
+          </div>
+        )}
 
         {error && (
           <p className="fail mt-4 text-[0.8125rem] text-ink2">

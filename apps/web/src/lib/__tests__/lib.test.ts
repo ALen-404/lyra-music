@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateLyricsSeconds, formatBytes, type Generation } from "../api";
+import { estimateLyricsSeconds, formatBytes, recipeOf, type Generation } from "../api";
 import { rng, barHeights } from "../signature";
 import { toRuns } from "../store";
 
@@ -106,5 +106,32 @@ describe("estimateLyricsSeconds", () => {
 
   it("counts sung lines at roughly three and a half seconds each", () => {
     expect(estimateLyricsSeconds("[verse]\none\ntwo\n\nthree")).toBe(10.5);
+  });
+});
+
+describe("recipeOf", () => {
+  it("asks again for what was requested, not for what came out", () => {
+    // A repaint returns only the span it replaced, and a model that hit its own
+    // ceiling returns less than it was asked for. Reading the produced length
+    // back into the form would quietly change the recipe.
+    const r = recipeOf(
+      take({
+        params: { durationSec: 30, bpm: 92 },
+        durationSec: 8,
+        task: "repaint",
+      }),
+    );
+    expect(r.durationSec).toBe(30);
+  });
+
+  it("carries the provider knobs and drops Lyra's own bookkeeping key", () => {
+    const r = recipeOf(take({ params: { durationSec: 15, bpm: 92, key_scale: "A minor" } }));
+    expect(r.params).toEqual({ bpm: 92, key_scale: "A minor" });
+  });
+
+  it("falls back to the produced length when the request was not recorded", () => {
+    // Takes queued before params carried the requested length.
+    expect(recipeOf(take({ params: {}, durationSec: 12 })).durationSec).toBe(12);
+    expect(recipeOf(take({ params: {}, durationSec: undefined })).durationSec).toBe(15);
   });
 });
