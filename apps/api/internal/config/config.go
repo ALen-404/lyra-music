@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
 )
@@ -87,6 +88,12 @@ type Config struct {
 
 	WorkerConcurrency int
 	MaxAttempts       int
+
+	// JobTimeout bounds one generation. A local model on CPU can legitimately
+	// take many minutes, so this is generous; its job is to stop a provider
+	// that accepted a task and then went quiet from owning a worker slot
+	// forever.
+	JobTimeout time.Duration
 }
 
 func Load() (*Config, error) {
@@ -111,6 +118,7 @@ func Load() (*Config, error) {
 		ACEStepTasks:      parseTasks(env("LYRA_ACESTEP_TASKS", "")),
 		WorkerConcurrency: envInt("LYRA_WORKER_CONCURRENCY", 4),
 		MaxAttempts:       envInt("LYRA_MAX_ATTEMPTS", 3),
+		JobTimeout:        time.Duration(envInt("LYRA_JOB_TIMEOUT_MINUTES", 60)) * time.Minute,
 	}
 
 	if c.DatabaseURL == "" {

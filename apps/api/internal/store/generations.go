@@ -14,6 +14,11 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
+// ErrLeaseLost is returned when a worker tries to finish a generation it no
+// longer owns — the reaper requeued it, or something else moved it on. It is
+// not a failure of the generation, only of this attempt's right to record one.
+var ErrLeaseLost = errors.New("this worker no longer holds the generation")
+
 // Generation status values. These mirror the CHECK constraint in 0001_init.sql.
 const (
 	StatusQueued    = "queued"
@@ -275,9 +280,32 @@ func (s *Store) ClaimGeneration(ctx context.Context) (*Generation, error) {
 	return g, err
 }
 
+// Heartbeat renews a running generation's lease, and reports whether this
+// worker still owns it.
+//
+// False means something else has already moved the row on — the reaper decided
+// this worker was dead, or a future cancel endpoint took it away. Either way
+// the caller must stop: without this, a job that legitimately outran the lease
+// was requeued, run a second time on the operator's money, and then both runs
+// wrote a terminal state over each other.
+func (s *Store) Heartbeat(ctx context.Context, id uuid.UUID) (bool, error) {
+	tag, err := s.Pool.Exec(ctx,
+		`update generations set locked_at = now() where id = $1 and status = $2`,
+		id, StatusRunning)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // ReapStale recovers generations whose worker died mid-run: anything still
 // "running" past the lease goes back to the queue, or to failed once it has
 // burned through its attempts. Returns how many rows it touched.
+//
+// With Heartbeat renewing the lease every few seconds, "past the lease" now
+// means the worker stopped answering rather than merely taking a long time —
+// which is what the reaper always assumed and, before the heartbeat existed,
+// was simply untrue for any generation slower than the lease.
 func (s *Store) ReapStale(ctx context.Context, lease time.Duration, maxAttempts int) (int64, error) {
 	tag, err := s.Pool.Exec(ctx, `
 		update generations
@@ -316,25 +344,63 @@ func (s *Store) SucceedGeneration(ctx context.Context, id uuid.UUID, audioKey st
 		raw = []byte(`{}`)
 	}
 
-	_, err = s.Pool.Exec(ctx, `
+	// Only from running: a worker whose lease was reaped no longer owns this
+	// row, and letting it write here would resurrect a take that another run
+	// has already replaced or failed.
+	tag, err := s.Pool.Exec(ctx, `
 		update generations
 		set status = $2, progress = 100, message = 'done', error = null,
 		    audio_key = $3, duration_sec = $4, meta = $5,
 		    locked_at = null, updated_at = now()
-		where id = $1`, id, StatusSucceeded, audioKey, durationSec, raw)
-	return err
+		where id = $1 and status = $6`,
+		id, StatusSucceeded, audioKey, durationSec, raw, StatusRunning)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrLeaseLost
+	}
+	return nil
 }
 
 // FailGeneration records an error. Retryable failures go back to the queue
 // until the attempt budget runs out; the worker decides which is which.
 func (s *Store) FailGeneration(ctx context.Context, id uuid.UUID, cause error, retry bool, maxAttempts int) error {
-	_, err := s.Pool.Exec(ctx, `
+	tag, err := s.Pool.Exec(ctx, `
 		update generations
 		set status = case when $3 and attempt < $4 then $5 else $6 end,
 		    error = $2, locked_at = null, updated_at = now()
-		where id = $1`,
-		id, fmt.Sprint(cause), retry, maxAttempts, StatusQueued, StatusFailed)
-	return err
+		where id = $1 and status = $7`,
+		id, clampError(cause), retry, maxAttempts, StatusQueued, StatusFailed, StatusRunning)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+// clampError keeps an upstream failure short enough to survive the round trip.
+//
+// APIError.Raw is deliberately untruncated — the provider's own words are the
+// most useful thing Lyra can hand an operator — but the NOTIFY trigger embeds
+// this column in a pg_notify payload, which Postgres caps at 8000 bytes. Over
+// that the UPDATE itself raises, so the failure is never recorded at all: the
+// row stays running, the browser sits on a spinner until the reaper, and the
+// message that would have explained the misconfiguration is lost. An ACE-Step
+// URL pointed at the Gradio UI instead of the REST API returns a whole HTML
+// document and hits this on the very first take.
+//
+// The head of an upstream body carries the diagnosis; the tail never does.
+func clampError(cause error) string {
+	const limit = 4000
+	msg := fmt.Sprint(cause)
+	if len(msg) <= limit {
+		return msg
+	}
+	return msg[:limit] + "\n…(truncated: the upstream response was " +
+		fmt.Sprint(len(msg)) + " bytes)"
 }
 
 // RequeueForQuality sends a take back to the queue with a fresh seed after its
@@ -349,8 +415,8 @@ func (s *Store) RequeueForQuality(ctx context.Context, id uuid.UUID, reason stri
 		set status = $2, seed = $3, quality_retries = quality_retries + 1,
 		    progress = 0, message = $4, error = null,
 		    locked_at = null, updated_at = now()
-		where id = $1 and quality_retries < $5`,
-		id, StatusQueued, MintSeed(), reason, maxQualityRetries)
+		where id = $1 and quality_retries < $5 and status = $6`,
+		id, StatusQueued, MintSeed(), reason, maxQualityRetries, StatusRunning)
 	if err != nil {
 		return false, err
 	}

@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ALen-404/lyra-music/apps/api/internal/audio"
@@ -26,8 +27,19 @@ import (
 const (
 	// How long to wait before polling again when the queue came back empty.
 	idleDelay = 2 * time.Second
-	// A claimed generation older than this is assumed orphaned by a dead worker.
-	lease = 15 * time.Minute
+	// A running generation whose lease has not been renewed for this long is
+	// assumed orphaned by a dead worker.
+	//
+	// This used to be fifteen minutes and used to be a cap on how long a
+	// generation could legitimately take, because the lease was stamped once at
+	// claim time and never refreshed — so ACE-Step on CPU, which is the
+	// documented macOS path, was requeued mid-run and paid for twice. Now that
+	// heartbeat renews it, "past the lease" means the worker stopped answering,
+	// and it can be short enough to recover from a real crash quickly.
+	lease = 3 * time.Minute
+	// How often a running generation renews its lease. Well inside it: several
+	// missed beats before anything reaps.
+	heartbeatInterval = 20 * time.Second
 	// Floor between two progress writes, so a chatty provider cannot turn into
 	// a write storm on the notify channel.
 	progressInterval = 900 * time.Millisecond
@@ -44,7 +56,17 @@ type Worker struct {
 	Log         *slog.Logger
 	Concurrency int
 	MaxAttempts int
+	// JobTimeout bounds one generation. Without it a provider that accepts a
+	// task and then stops answering — an ACE-Step whose GPU worker died, a
+	// prediction stuck in "processing" — polls forever and the goroutine holding
+	// that slot never returns, so worker capacity ratchets down to zero while
+	// /api/health still says ok. Zero means defaultJobTimeout.
+	JobTimeout time.Duration
 }
+
+// Long enough for a slow local model on CPU, short enough that a wedged one is
+// recovered the same day rather than at the next restart.
+const defaultJobTimeout = 60 * time.Minute
 
 // Run blocks until ctx is canceled, draining the queue with Concurrency
 // goroutines plus one reaper.
@@ -99,8 +121,21 @@ func (w *Worker) loop(ctx context.Context, n int) {
 	}
 }
 
-func (w *Worker) process(ctx context.Context, g *store.Generation) {
+func (w *Worker) process(parent context.Context, g *store.Generation) {
 	started := time.Now()
+
+	timeout := w.JobTimeout
+	if timeout <= 0 {
+		timeout = defaultJobTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+
+	// The heartbeat renews this generation's lease while it runs, and cancels
+	// the job the moment it stops owning the row — which is the same signal for
+	// "the reaper decided I was dead" and, later, "the user pressed stop".
+	stopBeating := w.heartbeat(ctx, cancel, g)
+	defer stopBeating()
 
 	p, err := w.Registry.Get(g.Provider)
 	if err != nil {
@@ -160,9 +195,20 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 	res, err := p.Generate(ctx, req, onProgress)
 	if err != nil {
 		// Shutdown is not the generation's fault: leave it running and let the
-		// reaper hand it to whoever comes back up.
-		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		// reaper hand it to whoever comes back up. Same for losing the lease —
+		// whoever has the row now is responsible for it.
+		if parent.Err() != nil {
 			w.Log.Info("generation interrupted by shutdown", "id", g.ID)
+			return
+		}
+		if errors.Is(err, context.Canceled) {
+			w.Log.Warn("generation abandoned: lease lost", "id", g.ID)
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			w.fail(ctx, g, fmt.Errorf(
+				"the provider accepted this take and then stopped answering; "+
+					"Lyra gave up after %s", timeout), true)
 			return
 		}
 		w.fail(ctx, g, err, !errors.Is(err, provider.ErrNotConfigured))
@@ -176,7 +222,11 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 	inspector := audio.NewInspector(res.Audio)
 	// Size is unknown: providers stream the download without Content-Length.
 	if err := w.Storage.Put(ctx, key, inspector, -1, res.ContentType); err != nil {
-		w.fail(ctx, g, err, true)
+		// A full disk will not empty itself between attempts, and every retry
+		// downloads from the provider again — on a metered key that is the
+		// operator paying three times to fail three times.
+		retry := !errors.Is(err, syscall.ENOSPC)
+		w.fail(ctx, g, fmt.Errorf("could not store the audio: %w", err), retry)
 		return
 	}
 
@@ -209,6 +259,15 @@ func (w *Worker) process(ctx context.Context, g *store.Generation) {
 	res.Meta["format"] = report.Format
 
 	if err := w.Store.SucceedGeneration(ctx, g.ID, key, res.DurationSec, res.Meta); err != nil {
+		if errors.Is(err, store.ErrLeaseLost) {
+			// Another attempt owns this row. Its audio is the one the row will
+			// point at, so ours is an orphan nothing could ever clean up.
+			w.Log.Warn("discarding a finished take whose lease was lost", "id", g.ID)
+			if err := w.Storage.Delete(ctx, key); err != nil {
+				w.Log.Warn("could not remove superseded audio", "key", key, "err", err)
+			}
+			return
+		}
 		w.Log.Error("could not mark generation succeeded", "id", g.ID, "err", err)
 		return
 	}
@@ -286,8 +345,50 @@ func (w *Worker) fail(ctx context.Context, g *store.Generation, cause error, ret
 		"id", g.ID, "err", cause, "attempt", g.Attempt, "willRetry", willRetry)
 
 	if err := w.Store.FailGeneration(ctx, g.ID, cause, retry, w.MaxAttempts); err != nil {
+		if errors.Is(err, store.ErrLeaseLost) {
+			w.Log.Warn("not recording a failure for a generation we no longer hold", "id", g.ID)
+			return
+		}
 		w.Log.Error("could not record failure", "id", g.ID, "err", err)
 	}
+}
+
+// heartbeat renews the generation's lease until the returned function is
+// called, and cancels the job if the row stops being ours.
+//
+// A database error is not treated as losing the lease: a brief Postgres blip
+// should not throw away a generation the operator is paying for. Only a
+// definite "you no longer own this row" does.
+func (w *Worker) heartbeat(ctx context.Context, cancel context.CancelFunc, g *store.Generation) func() {
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(heartbeatInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				// The parent context may already be cancelled; use a fresh one
+				// so the last beat is not itself the thing that fails.
+				beatCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				held, err := w.Store.Heartbeat(beatCtx, g.ID)
+				stop()
+				if err != nil {
+					w.Log.Warn("lease heartbeat failed", "id", g.ID, "err", err)
+					continue
+				}
+				if !held {
+					w.Log.Warn("lease lost while running", "id", g.ID)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return func() { close(done) }
 }
 
 func (w *Worker) reap(ctx context.Context) {
