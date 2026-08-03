@@ -136,6 +136,17 @@ body {
   user-select: text;
 }
 
+/* Present to a screen reader, absent to everything else. An icon-only control
+   still has to say what it does. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Data gets tabular figures everywhere: seeds, timecodes and costs are read by
    comparison, so they have to line up in a column. */
 .font-mono,

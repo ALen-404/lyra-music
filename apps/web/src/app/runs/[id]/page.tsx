@@ -107,8 +107,10 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
       .catch(() => toast.bad("The browser would not give this page the clipboard."));
   }
 
+  // Wide enough for four takes beside the recipe, bounded so a run of one does
+  // not strand its content against the left edge of a desert.
   return (
-    <div className="pane max-w-none">
+    <div className="pane max-w-[1180px]">
       <div className="flex flex-wrap items-start justify-between gap-5">
         <div>
           <Link href="/" className="btn btn-ghost mb-1.5"><ArrowLeft size={14} /> Create</Link>

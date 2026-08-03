@@ -102,6 +102,8 @@ export function TakeRow({ take, index }: { take: Generation; index?: number }) {
 /** The same take as a tile, for when the marks are what you are scanning. */
 export function TakeTile({ take }: { take: Generation }) {
   const { play, current, playing } = usePlayer();
+  const { toggleFavourite } = useStore();
+  const toast = useToast();
   const active = current?.id === take.id;
   const ready = take.status === "succeeded";
 
@@ -132,7 +134,31 @@ export function TakeTile({ take }: { take: Generation }) {
         {take.prompt || "untitled"}
       </Link>
       <Bars seed={take.seed} count={24} height={16} />
-      <span className="font-mono text-[0.625rem] text-ink3">seed {take.seed ?? "—"}</span>
+
+      {/* Keeping a take belongs in the view you browse in. It was only on the
+          list and the take page, so the one screen built for scanning was the
+          one where you could not act on what you found. */}
+      <span className="z-10 flex items-center justify-between font-mono text-[0.625rem] text-ink3">
+        <span className="truncate">
+          seed {take.seed ?? "—"}
+          {take.durationSec ? ` · ${Math.round(take.durationSec)}s` : ""}
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void toggleFavourite(take.id).catch(() =>
+              toast.bad("Could not change whether this take is kept."),
+            );
+          }}
+          aria-pressed={take.favourite}
+          aria-label={take.favourite ? "Unkeep" : "Keep"}
+          title={take.favourite ? "Kept — survives a prune" : "Keep"}
+          className="icon-btn size-[22px] shrink-0"
+        >
+          <Star size={12} className={take.favourite ? "fill-warn text-warn" : ""} />
+        </button>
+      </span>
     </div>
   );
 }

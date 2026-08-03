@@ -23,7 +23,7 @@ const FILTERS: { key: FilterKey; label: string; hint: string }[] = [
   { key: "kept", label: "Kept", hint: "Starred, and therefore safe from a prune" },
   { key: "roots", label: "Roots", hint: "Takes that were not rolled from anything" },
   { key: "latest", label: "Latest", hint: "Takes nothing has been rolled from yet" },
-  { key: "failed", label: "Failed", hint: "Runs that produced no usable audio" },
+  { key: "failed", label: "Failed", hint: "Only the runs that produced no usable audio" },
 ];
 
 export default function LibraryPage() {
@@ -48,7 +48,12 @@ export default function LibraryPage() {
         return false;
       }
       if (on.has("kept") && !t.favourite) return false;
-      if (on.has("failed") ? t.status !== "failed" : t.status === "failed") return false;
+      // Failures are shown by default. They were hidden, which made the count
+      // read "13 of 14" with no filter set — and hiding them contradicts the
+      // product: a failed take keeps its recipe, can be rolled again, and is
+      // exported like any other. "Failed" narrows to them rather than revealing
+      // them.
+      if (on.has("failed") && t.status !== "failed") return false;
       // A root has no ancestor; a latest has no descendant. Both are computed
       // from the same edge set, so they stay consistent as takes arrive.
       if (on.has("roots") && (t.parentId || t.sourceId)) return false;

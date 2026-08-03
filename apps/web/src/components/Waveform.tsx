@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type WaveSurfer from "wavesurfer.js";
+import { Bars } from "./Bars";
 
 /**
  * The waveform for one take. It draws and it seeks — it does not play.
@@ -13,6 +14,7 @@ import type WaveSurfer from "wavesurfer.js";
  */
 export function Waveform({
   url,
+  seed,
   tone = "gen",
   active = false,
   currentTime = 0,
@@ -21,6 +23,8 @@ export function Waveform({
   onSelect,
 }: {
   url: string;
+  /** Draws the placeholder while the real peaks decode. */
+  seed?: number;
   /** Provenance: violet for audio a model made, teal for audio you brought. */
   tone?: "gen" | "src";
   /** True when this take is the one loaded in the transport. */
@@ -75,10 +79,13 @@ export function Waveform({
         normalize: true,
       });
 
-      ws.on("ready", () => {
-        setReady(true);
-        setDuration(ws.getDuration());
-      });
+      // `decode` gives the duration, which the range picker needs. `ready`
+      // fires when the audio can play — before the peaks are drawn — so hiding
+      // the placeholder on it left a blank hole for the couple of seconds a
+      // thirty-second WAV takes to render. `redrawcomplete` is the event that
+      // actually means "there is a waveform on screen".
+      ws.on("decode", (seconds: number) => setDuration(seconds));
+      ws.on("redrawcomplete", () => setReady(true));
       ws.on("error", () => setFailed(true));
       // Clicking is a request to listen from here, handled by the shell.
       ws.on("click", (relative: number) => {
@@ -190,9 +197,20 @@ export function Waveform({
       )}
 
       {!ready && (
-        // A skeleton the same height as the waveform, so the row does not jump
-        // when peaks arrive.
-        <div className="absolute inset-0 animate-pulse rounded-1 bg-s2" />
+        /*
+         * The take's own shape, dimmed, until the real peaks arrive.
+         *
+         * Decoding a thirty-second WAV in the browser takes a couple of
+         * seconds, and this used to be a `bg-s2` rectangle on `s0` — a
+         * two-percent lightness difference, so what a user actually saw was a
+         * blank hole between the buttons and the tabs, then a waveform
+         * appearing from nowhere. The seeded bars are already the picture of
+         * this take, so the placeholder is the right shape rather than an
+         * apology for not having one.
+         */
+        <div className="absolute inset-0 flex items-center opacity-40">
+          <Bars seed={seed} count={96} height={48} />
+        </div>
       )}
     </div>
   );
