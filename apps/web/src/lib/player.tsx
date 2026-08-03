@@ -34,6 +34,15 @@ interface PlayerState {
   /** The take before or after the current one, within whatever list is showing. */
   setQueue: (takes: Generation[]) => void;
   skip: (delta: 1 | -1) => void;
+  /**
+   * Switches to another take without losing your place in it.
+   *
+   * This is the whole point of asking for four takes: you are twelve seconds
+   * in, at the bar you care about, and you want to hear what the other three
+   * did with it. Starting each one from zero and scrubbing back is not
+   * comparing, it is auditioning four times.
+   */
+  swapTo: (take: Generation) => void;
 }
 
 const PlayerContext = createContext<PlayerState | null>(null);
@@ -135,6 +144,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [current, play],
   );
 
+  const swapTo = useCallback((take: Generation) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    const at = audio.currentTime;
+    const wasPlaying = !audio.paused;
+
+    audio.src = audioUrl(take.id);
+    setCurrent(take);
+
+    // The position can only be restored once the new file's length is known;
+    // setting currentTime before that is discarded.
+    const restore = () => {
+      audio.removeEventListener("loadedmetadata", restore);
+      setDuration(audio.duration || take.durationSec || 0);
+      audio.currentTime = Math.min(at, audio.duration || at);
+      setTime(audio.currentTime);
+      if (wasPlaying) void audio.play().catch(() => setPlaying(false));
+    };
+    audio.addEventListener("loadedmetadata", restore);
+  }, []);
+
   // Space toggles playback, the one shortcut a listening tool owes you. Skipped
   // while typing, so it never eats a space in the prompt.
   useEffect(() => {
@@ -157,8 +188,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [toggle]);
 
   const value = useMemo(
-    () => ({ current, playing, time, duration, play, toggle, seek, stop, setQueue, skip }),
-    [current, playing, time, duration, play, toggle, seek, stop, setQueue, skip],
+    () => ({ current, playing, time, duration, play, toggle, seek, stop, setQueue, skip, swapTo }),
+    [current, playing, time, duration, play, toggle, seek, stop, setQueue, skip, swapTo],
   );
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
