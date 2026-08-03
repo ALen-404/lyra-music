@@ -3,7 +3,7 @@
 import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, Copy, Download, RotateCw, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, Download, RotateCw, Square, Star, Trash2 } from "lucide-react";
 import {
   audioUrl,
   detectedOf,
@@ -55,7 +55,7 @@ type Tab = (typeof TABS)[number];
  */
 export default function TakePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { takeById, modelOf, childrenOf, runById, queue, toggleFavourite, remove, loading, fetchTake } =
+  const { takeById, modelOf, childrenOf, runById, queue, toggleFavourite, remove, stop, loading, fetchTake } =
     useStore();
   const { play, current, playing, time, seek } = usePlayer();
   const toast = useToast();
@@ -227,6 +227,20 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             >
               {active && playing ? "Playing" : "Play"}
             </button>
+            {(take.status === "queued" || take.status === "running") && (
+              <button
+                type="button" className="btn btn-sm text-warn"
+                onClick={() =>
+                  void stop({ ids: [take.id] })
+                    .then((n) =>
+                      toast.ok(n === 0 ? "It had already landed." : "Stopped."),
+                    )
+                    .catch((err) => toast.bad(err instanceof Error ? err.message : "could not stop it"))
+                }
+              >
+                <Square size={12} fill="currentColor" /> Stop
+              </button>
+            )}
             <button type="button" className="btn btn-sm" onClick={rollAgain}>
               <RotateCw size={13} /> Roll again
             </button>
@@ -331,6 +345,10 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
           <p className="text-[0.8125rem] text-ink2">{take.errorHint ?? "This take failed."}</p>
           <code className="pick">{take.error}</code>
         </div>
+      ) : take.status === "canceled" ? (
+        <p className="mt-6 text-[0.8125rem] text-ink3">
+          Stopped before it ran. The recipe is still here — roll it again when you want it.
+        </p>
       ) : (
         <div className="track mt-6">
           <i style={{ transform: `scaleX(${take.progress || 0.02})` }} />

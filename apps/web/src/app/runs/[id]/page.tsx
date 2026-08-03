@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Copy, RotateCw } from "lucide-react";
+import { ArrowLeft, Check, Copy, RotateCw, Square } from "lucide-react";
 import { detectedOf, isTerminal, type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
@@ -20,7 +20,7 @@ import { Bars } from "@/components/Bars";
  */
 export default function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { runById, modelOf, queue, loading, fetchRun } = useStore();
+  const { runById, modelOf, queue, loading, fetchRun, stop } = useStore();
   const { setQueue } = usePlayer();
   const toast = useToast();
   const [copied, setCopied] = useState(false);
@@ -58,6 +58,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const model = modelOf(run.takes[0]);
   const done = takes.filter((t) => t.status === "succeeded").length;
   const failed = takes.filter((t) => t.status === "failed").length;
+  const stopped = takes.filter((t) => t.status === "canceled").length;
   const inflight = takes.some((t) => !isTerminal(t.status));
   const first = takes[0];
   const requested =
@@ -115,13 +116,37 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           <p className="sub">
             {inflight
               ? `${done} of ${takes.length} landed`
-              : `${done} of ${takes.length} succeeded${failed ? ` — ${failed} seed${failed > 1 ? "s" : ""} failed` : ""}`}
+              : `${done} of ${takes.length} succeeded` +
+                (failed ? ` — ${failed} seed${failed > 1 ? "s" : ""} failed` : "") +
+                (stopped ? ` — ${stopped} stopped` : "")}
             {" · "}
             {spent(takes)}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
+          {/* Between seeing the price and paying it is the only moment a user
+              can still act, and until now nothing was there. */}
+          {inflight && (
+            <button
+              type="button" className="btn btn-sm text-warn" disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void stop({ runId: run!.id })
+                  .then((n) =>
+                    toast.ok(
+                      n === 0
+                        ? "Nothing left to stop — they had already landed."
+                        : `Stopped ${n} take${n > 1 ? "s" : ""}.`,
+                    ),
+                  )
+                  .catch((err) => toast.bad(err instanceof Error ? err.message : "could not stop this run"))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              <Square size={12} fill="currentColor" /> Stop
+            </button>
+          )}
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(true)}>
             <RotateCw size={13} /> Run again, same seeds
           </button>
@@ -266,6 +291,25 @@ function Slot({ take, index }: { take: Generation; index: number }) {
             Try this seed again
           </button>
         )}
+      </div>
+    );
+  }
+
+  if (take.status === "canceled") {
+    return (
+      <div
+        className="relative min-h-[126px] rounded-4 border border-[var(--hairline)] bg-s1 p-3"
+        style={{ ["--i" as string]: index }}
+      >
+        <div className="flex items-center gap-3">
+          <Sig seed={take.seed} size={48} className="opacity-25 grayscale" />
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-[0.6875rem] text-ink4">seed {take.seed ?? "—"}</p>
+            <p className="mt-1 font-mono text-[0.71875rem] text-ink3">
+              stopped before it ran
+            </p>
+          </div>
+        </div>
       </div>
     );
   }

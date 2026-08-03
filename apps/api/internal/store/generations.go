@@ -454,6 +454,45 @@ func clampError(cause error) string {
 		fmt.Sprint(len(msg)) + " bytes)"
 }
 
+// CancelGenerations stops takes that have not finished, and reports how many it
+// actually stopped.
+//
+// A queued take stops the moment its row changes: no worker has it. A running
+// one stops when its next heartbeat finds the row is no longer `running` and
+// tears down the job's context — which is the same mechanism the reaper's fence
+// uses, and is why the worker needed no new concept for this.
+//
+// Only queued and running rows are touched. Cancelling a take that already
+// succeeded would throw away audio the user is looking at, and the count says
+// how many were still stoppable so the caller can be honest about it.
+func (s *Store) CancelGenerations(ctx context.Context, ids []uuid.UUID) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	tag, err := s.Pool.Exec(ctx, `
+		update generations
+		set status = $2, message = 'stopped', locked_at = null, updated_at = now()
+		where id = any($1) and status in ($3, $4)`,
+		ids, StatusCanceled, StatusQueued, StatusRunning)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// CancelBatch stops every unfinished take of one run.
+func (s *Store) CancelBatch(ctx context.Context, batchID uuid.UUID) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		update generations
+		set status = $2, message = 'stopped', locked_at = null, updated_at = now()
+		where batch_id = $1 and status in ($3, $4)`,
+		batchID, StatusCanceled, StatusQueued, StatusRunning)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // RequeueForQuality sends a take back to the queue with a fresh seed after its
 // output failed an audio assertion, and says so in the message so the retry is
 // visible rather than silent — on BYOK each one spends the user's money.

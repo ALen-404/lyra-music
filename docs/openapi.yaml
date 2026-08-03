@@ -319,6 +319,44 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Generation" }
 
+  /api/generations/cancel:
+    post:
+      tags: [generation]
+      summary: Stop takes that have not finished
+      description: |
+        Either name ids, or give a `batchId` to stop a whole run — which is the
+        case that matters, since the money is spent per take and someone who
+        mistyped a prompt wants all eight to stop.
+
+        A queued take stops the moment its row changes: no worker holds it. A
+        running one stops when its next heartbeat finds the row is no longer
+        `running` and tears down the job, which takes up to the heartbeat
+        interval. A take that has already landed is left alone.
+
+        `canceled` reports how many were still stoppable, which is not always
+        how many were asked about.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items: { type: string, format: uuid }
+                batchId: { type: string, format: uuid }
+      responses:
+        "200":
+          description: How many were stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  canceled: { type: integer }
+        "400": { description: Neither ids nor batchId was given }
+
   /api/generations/delete:
     post:
       tags: [library]

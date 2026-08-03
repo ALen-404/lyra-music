@@ -10,6 +10,8 @@ import {
   useState,
 } from "react";
 import {
+  cancelRun,
+  cancelTakes,
   createGeneration,
   deleteTakes,
   getCatalog,
@@ -74,6 +76,8 @@ interface Store {
   toggleFavourite: (id: string) => Promise<void>;
   /** Deletes one take and its audio. Irreversible; callers confirm. */
   remove: (id: string) => Promise<void>;
+  /** Stops unfinished takes. Pass a run's id to stop the whole run. */
+  stop: (what: { ids?: string[]; runId?: string }) => Promise<number>;
   prune: () => Promise<void>;
   reload: () => void;
   unlock: () => void;
@@ -311,6 +315,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const stop = useCallback(async ({ ids, runId }: { ids?: string[]; runId?: string }) => {
+    const { canceled } = runId ? await cancelRun(runId) : await cancelTakes(ids ?? []);
+    // Optimistic on the rows we asked about: the server has already changed
+    // them, and waiting for the SSE frame would leave a stop button that looks
+    // like it did nothing.
+    const touched = new Set(ids ?? []);
+    setTakes((prev) =>
+      prev.map((t) =>
+        (runId ? (t.batchId ?? t.id) === runId : touched.has(t.id)) &&
+        (t.status === "queued" || t.status === "running")
+          ? { ...t, status: "canceled" as const, message: "stopped" }
+          : t,
+      ),
+    );
+    return canceled;
+  }, []);
+
   const remove = useCallback(async (id: string) => {
     await deleteTakes([id]);
     setTakes((prev) => prev.filter((t) => t.id !== id));
@@ -342,12 +363,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       queue,
       toggleFavourite,
       remove,
+      stop,
       prune,
       reload: () => setNonce((n) => n + 1),
       unlock: () => { setLocked(false); setLoading(true); setNonce((n) => n + 1); },
     };
   }, [loading, locked, error, catalog, takes, presets, usage, library,
-    hasMore, loadingMore, loadMore, fetchTake, fetchRun, queue, toggleFavourite, remove, prune]);
+    hasMore, loadingMore, loadMore, fetchTake, fetchRun, queue, toggleFavourite, remove, stop, prune]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
