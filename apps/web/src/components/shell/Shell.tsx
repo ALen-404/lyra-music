@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { PasswordGate } from "@/components/PasswordGate";
+import { Offline } from "./Offline";
 import { Palette, Shortcuts } from "./Palette";
 import { Rail } from "./Rail";
 import { Transport } from "./Transport";
@@ -86,6 +87,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
           >
             {navOpen ? <X size={16} /> : <Menu size={16} />} Lyra
           </button>
+          {/* Above the route, not inside it, so every screen says the same
+              thing instead of each inventing an empty state for it. */}
+          <Offline />
           {children}
         </main>
       </div>

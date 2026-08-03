@@ -16,7 +16,7 @@ type Motion = "system" | "reduced";
  * persist would be worse than no form.
  */
 export default function SettingsPage() {
-  const { catalog, library, usage, prune, reload } = useStore();
+  const { catalog, library, usage, error, prune, reload } = useStore();
   const [checks, setChecks] = useState<Record<string, ProviderCheck | "checking">>({});
   const [session, setSession] = useState<SessionState | null>(null);
   const [motion, setMotion] = useState<Motion>("system");
@@ -58,7 +58,11 @@ export default function SettingsPage() {
       <div className="sec"><span className="label">models</span></div>
       <div className="flex flex-col gap-2">
         {catalog.length === 0 && (
-          <p className="text-[0.8125rem] text-ink3">No providers are registered.</p>
+          <p className="text-[0.8125rem] text-ink3">
+            {error
+              ? "Cannot read the catalogue — see the banner above."
+              : "No providers are registered."}
+          </p>
         )}
         {catalog.map((entry) => {
           const state = checks[entry.provider];
