@@ -21,6 +21,12 @@ import { Sig } from "@/components/Sig";
 import { Waveform } from "@/components/Waveform";
 import { TakeRow } from "@/components/TakeRow";
 
+function clock(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
 const TABS = ["reported", "recipe", "lineage"] as const;
 type Tab = (typeof TABS)[number];
 
@@ -39,6 +45,11 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("reported");
   const [copied, setCopied] = useState(false);
+  // The stretch a repaint will replace. Null means the verb is armed but the
+  // user has not picked yet — the API refuses a repaint without a range, so
+  // there is no sensible default to invent.
+  const [range, setRange] = useState<[number, number] | null>(null);
+  const [picking, setPicking] = useState(false);
 
   const take = takeById(id);
 
@@ -105,13 +116,28 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
 
   /** Act on this take's audio rather than its recipe. */
   function act(task: Task) {
+    if (task === "repaint" && !range) {
+      // Arm the picker instead of sending a request the API will refuse.
+      setPicking(true);
+      toast.ok("Drag across the waveform to choose the part to redo.");
+      return;
+    }
     void derive(
       {
         prompt: take!.prompt, lyrics: take!.lyrics, provider: take!.provider, model: take!.model,
         durationSec: requested ?? 15, task, sourceId: take!.id, count: 1,
+        // Carried through like rollAgain does: an extension generated without
+        // the tempo and key its source was generated at is a continuation of
+        // something else.
+        params: take!.params,
+        ...(task === "repaint" && range
+          ? { rangeStartSec: range[0], rangeEndSec: range[1] }
+          : {}),
       },
       `Queued: ${TASK_LABELS[task as Exclude<Task, "generate">].toLowerCase()}.`,
     );
+    setPicking(false);
+    setRange(null);
   }
 
   function copyRecipe() {
@@ -176,8 +202,14 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             {(["extend", "repaint", "cover"] as const)
               .filter((t) => modelSupports(model, t))
               .map((t) => (
-                <button key={t} type="button" className="btn btn-sm" title={TASK_HINTS[t]} onClick={() => act(t)}>
-                  {TASK_LABELS[t]}
+                <button
+                  key={t} type="button" className="btn btn-sm" title={TASK_HINTS[t]}
+                  aria-pressed={t === "repaint" ? picking : undefined}
+                  onClick={() => act(t)}
+                >
+                  {t === "repaint" && range
+                    ? `Redo ${clock(range[0])}–${clock(range[1])}`
+                    : TASK_LABELS[t]}
                 </button>
               ))}
             <button
@@ -219,7 +251,23 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             active={active}
             currentTime={time}
             onSeek={(s) => { if (!active) play(take); seek(s); }}
+            selection={range}
+            onSelect={picking ? setRange : undefined}
           />
+          {picking && (
+            <p className="mt-2 flex items-center gap-2.5 font-mono text-[0.65rem] text-ink3">
+              {range
+                ? <>redoing {clock(range[0])}–{clock(range[1])}, keeping the rest</>
+                : <>drag across the waveform to choose the part to redo</>}
+              <button
+                type="button"
+                onClick={() => { setPicking(false); setRange(null); }}
+                className="text-ink4 underline underline-offset-2 hover:text-ink2"
+              >
+                cancel
+              </button>
+            </p>
+          )}
         </div>
       ) : take.status === "failed" ? (
         <div className="fail mt-6">

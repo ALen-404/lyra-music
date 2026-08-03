@@ -17,6 +17,8 @@ export function Waveform({
   active = false,
   currentTime = 0,
   onSeek,
+  selection,
+  onSelect,
 }: {
   url: string;
   /** Provenance: violet for audio a model made, teal for audio you brought. */
@@ -26,14 +28,22 @@ export function Waveform({
   currentTime?: number;
   /** Called with the seconds clicked, which also makes this take current. */
   onSeek: (seconds: number) => void;
+  /** A stretch in seconds, drawn over the peaks. */
+  selection?: [number, number] | null;
+  /** Set to make the waveform draggable. Dragging replaces clicking to seek. */
+  onSelect?: (range: [number, number] | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const waveRef = useRef<WaveSurfer | null>(null);
   const seekRef = useRef(onSeek);
   seekRef.current = onSeek;
+  const selectRef = useRef(onSelect);
+  selectRef.current = onSelect;
 
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [dragging, setDragging] = useState<[number, number] | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -65,7 +75,10 @@ export function Waveform({
         normalize: true,
       });
 
-      ws.on("ready", () => setReady(true));
+      ws.on("ready", () => {
+        setReady(true);
+        setDuration(ws.getDuration());
+      });
       ws.on("error", () => setFailed(true));
       // Clicking is a request to listen from here, handled by the shell.
       ws.on("click", (relative: number) => {
@@ -109,9 +122,73 @@ export function Waveform({
     );
   }
 
+  const shown = dragging ?? selection ?? null;
+
+  /*
+   * Drag-to-select, drawn over wavesurfer rather than inside it.
+   *
+   * "Redo a part" is the one verb that needs a range, and until this existed
+   * the API rejected every repaint the UI could send — a button that could not
+   * succeed. The peaks are already the picture of the take, so the range
+   * belongs on them rather than in two number fields.
+   */
+  function pointToSeconds(clientX: number): number {
+    const box = containerRef.current?.getBoundingClientRect();
+    if (!box || box.width === 0 || duration === 0) return 0;
+    const at = (clientX - box.left) / box.width;
+    return Math.min(duration, Math.max(0, at * duration));
+  }
+
+  function startDrag(e: React.PointerEvent) {
+    if (!onSelect || !ready) return;
+    const from = pointToSeconds(e.clientX);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging([from, from]);
+  }
+
+  function moveDrag(e: React.PointerEvent) {
+    // Guarded here rather than by attaching the handler conditionally: the
+    // handler would then only exist after the re-render that pointerdown
+    // triggers, and the opening moves of a quick drag would be dropped.
+    setDragging((prev) => (prev ? [prev[0], pointToSeconds(e.clientX)] : null));
+  }
+
+  function endDrag() {
+    if (!dragging) return;
+    const [a, b] = dragging;
+    setDragging(null);
+    const [start, end] = a <= b ? [a, b] : [b, a];
+    // A drag shorter than this is a click that wobbled, and the click handler
+    // below has already treated it as one.
+    selectRef.current?.(end - start < 0.4 ? null : [start, end]);
+  }
+
   return (
     <div className="relative">
       <div ref={containerRef} className="cursor-pointer" />
+
+      {onSelect && ready && (
+        <div
+          role="presentation"
+          onPointerDown={startDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          className="absolute inset-0 cursor-text touch-none"
+        />
+      )}
+
+      {shown && duration > 0 && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 border-x border-accent bg-accent/20"
+          style={{
+            left: `${(Math.min(shown[0], shown[1]) / duration) * 100}%`,
+            width: `${(Math.abs(shown[1] - shown[0]) / duration) * 100}%`,
+          }}
+        />
+      )}
+
       {!ready && (
         // A skeleton the same height as the waveform, so the row does not jump
         // when peaks arrive.

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -164,6 +165,46 @@ type createGenerationBody struct {
 	RangeEndSec   *float64   `json:"rangeEndSec"`
 }
 
+// reservedParams are the input keys Lyra decides. They arrive as dedicated
+// request fields, get validated, and are then written by the provider's input
+// mapper.
+//
+// Extra is applied last so power users can reach model-specific knobs without
+// waiting for a mapper update — which also meant a caller could set them here
+// and win. `{"durationSec":15,"params":{"duration":100000}}` passed the 300s
+// cap and the model's own MaxSec and then asked for twenty-eight hours of
+// audio, billed by the second to the operator's account; `params:{"task":...}`
+// reached a verb the operator never enabled, and `params:{"model":...}` a model
+// that is not in the catalogue.
+//
+// Refused at the boundary rather than filtered in the worker, because a caller
+// who set one of these meant something by it and should be told it did not
+// happen.
+// Keys are lowercase and lookups are lowercased: JSON is case-sensitive but the
+// providers' input objects are not a namespace anyone should have to guess the
+// casing of, and "Duration" getting through would defeat the point.
+//
+// durationSec is deliberately absent. Lyra writes it into the blob itself, so
+// every take's stored params carry it — and "roll again" and the audio verbs
+// hand those params straight back. Refusing it would fail a normal round trip.
+// It is also harmless: CreateGeneration overwrites it from the request's own
+// field, and the worker strips it before anything reaches a provider.
+var reservedParams = map[string]bool{
+	"duration": true, "seed": true,
+	"model": true, "task": true, "prompt": true, "lyrics": true,
+	"repaint_start": true, "repaint_end": true,
+	"output_format": true, "audio_format": true,
+}
+
+func reservedParam(params map[string]any) string {
+	for k := range params {
+		if reservedParams[strings.ToLower(k)] {
+			return k
+		}
+	}
+	return ""
+}
+
 func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 	var body createGenerationBody
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
@@ -173,6 +214,13 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 
 	if body.Prompt == "" {
 		writeErr(w, http.StatusBadRequest, "prompt is required")
+		return
+	}
+	if bad := reservedParam(body.Params); bad != "" {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf(
+			"params may not contain %q: it is set from the request's own fields, "+
+				"and overriding it here would bypass the limits this endpoint applies",
+			bad))
 		return
 	}
 	if body.DurationSec <= 0 {

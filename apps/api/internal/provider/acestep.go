@@ -230,10 +230,27 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 		input["model"] = req.Model
 	}
 	if req.Task.ActsOnAudio() {
-		input["task"] = string(req.Task)
-		if req.Task == TaskRepaint {
-			input["repaint_start"] = req.RangeStartSec
-			input["repaint_end"] = req.RangeEndSec
+		// Refused rather than attempted, because attempting it silently lies.
+		//
+		// This provider has never uploaded req.Source — it posts the task name
+		// and, for a repaint, two offsets, and the server generates from the
+		// prompt alone. Lyra then stored the result with task='repaint' and
+		// source_id pointing at a take whose bytes were never sent, and the
+		// audio assertions could not tell: fifteen seconds of unrelated audio
+		// is fifteen seconds of audio. A refused verb is recoverable. A
+		// fabricated lineage row is not, and this product's whole claim is that
+		// the record says what the model actually did.
+		//
+		// LYRA_ACESTEP_TASKS is what turns these on, and its own documentation
+		// invites an operator to set it "once your server handles them" — which
+		// is true of their server and false of this client.
+		return nil, &APIError{
+			Provider: "acestep",
+			Phase:    "submitting",
+			Raw: fmt.Sprintf("acestep: %s needs the source audio and Lyra does not "+
+				"upload it yet, so the result would not be derived from the take you "+
+				"picked. Unset %s from LYRA_ACESTEP_TASKS, or use the offline model, "+
+				"which does implement this.", req.Task, req.Task),
 		}
 	}
 	if req.Seed != nil {

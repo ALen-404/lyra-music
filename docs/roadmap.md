@@ -191,11 +191,17 @@ do, and a verb renders only where it works — a dead button is worse than an
 absent one, and would land hardest on the zero-GPU majority whose models are
 generate-only.
 
-ACE-Step's verbs are **opt-in** via `LYRA_ACESTEP_TASKS`. It documents these
-task types, but whether a given build exposes an audio input over REST is not
-something we can confirm without spending an operator's time finding out, so the
-default advertises nothing unverified. The offline mock implements all three,
-which is what makes the whole path testable with no GPU and no key.
+ACE-Step's verbs are **opt-in** via `LYRA_ACESTEP_TASKS`, and today turning them
+on gets you a refusal rather than a verb. The client never uploaded the source
+take's audio: it posted the task name and, for a repaint, two offsets, so the
+server generated from the prompt alone and Lyra stored the result as derived
+from a take it had never seen. Nothing could catch it — fifteen seconds of
+unrelated audio passes every assertion Lyra makes. The provider now returns an
+explicit error naming the missing piece. A refused verb is recoverable; a
+fabricated lineage row is not, and the record being true is the entire product.
+
+The offline mock does consume the source, which is what keeps the whole path
+testable with no GPU and no key — and is the only place these verbs work today.
 
 `source_id` is deliberately separate from `parent_id`: "made out of that" is a
 different relationship from "rolled from that", and only the former means the
@@ -225,14 +231,18 @@ promise of stems.
 
 ## Later
 
-- **Act on a take** — verbs that compile to ACE-Step's repaint/cover/complete
-  task types. Still blocked on capability flags: `Model` needs to say which
-  verbs a backend supports, so the UI hides unsupported ones rather than
-  rendering dead buttons. The local provider it depended on now exists.
-- **Rename and auto-titles** — deliberately not built. The batch header already
-  shows the prompt that produced the takes, which is the natural title; a
-  rename field is surface without a demonstrated need. Revisit if anyone asks.
-*(Nothing outstanding from the original list.)*
+- **Upload the source audio to ACE-Step**, so `LYRA_ACESTEP_TASKS` means
+  something. Needs the field name and transport its REST server actually accepts
+  for an audio input, which is the thing nobody has confirmed. Until then the
+  provider refuses the verbs rather than fabricating a derivation.
+- **Rename and auto-titles** — deliberately not built. The run header already
+  shows the prompt that produced the takes, which is the natural title; a rename
+  field is surface without a demonstrated need. Revisit if anyone asks.
+- **Server-side waveform peaks.** Peaks are decoded in the browser today, so any
+  environment without WebAudio decode shows an empty player rather than saying
+  why — including headless Chrome, which is what stands between this repo and a
+  README screenshot with waveforms in it. Precomputing at store time would also
+  make them appear instantly instead of after a full download and decode.
 
 ## Cut, and why
 
@@ -255,16 +265,6 @@ earlier decisions.
 appeared in zero research domains — the same evidence profile as the cover art we
 cut. It may well be right; it should be re-justified rather than inherited, and
 sequenced behind the editor it feeds.
-
-## Later
-
-- **Server-side waveform peaks.** Now also the thing standing between us and a
-  README screenshot with waveforms in it: headless Chrome cannot decode audio,
-  so a still of the app shows loading skeletons where the waveforms are. Waveforms are drawn by decoding the audio in
-  the browser, so any environment without WebAudio decode shows an empty player
-  rather than saying why. Found while screenshotting in headless Chrome, which
-  is a niche case — but precomputing peaks at store time would also make
-  waveforms appear instantly instead of after a full download and decode.
 
 ## Open questions
 
