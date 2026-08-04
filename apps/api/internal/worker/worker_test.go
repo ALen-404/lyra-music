@@ -247,3 +247,61 @@ type fullDisk struct{ *memStorage }
 func (fullDisk) Put(context.Context, string, io.Reader, int64, string) error {
 	return syscall.ENOSPC
 }
+
+/*
+ * The length assertion has to know what the provider actually returns.
+ *
+ * It expected a repaint to be as long as the span it replaced. ACE-Step returns
+ * the whole track — predicted inside the window, source outside, plus any tail
+ * that ran past the end. The check downstream is a floor, so the old number
+ * never failed a good take; it failed the other way, silently. Expecting four
+ * seconds of a forty-five second track meant a repaint that came back as four
+ * seconds of garbage passed the truncation check with room to spare.
+ */
+func TestWhatWeExpectBackMatchesWhatTheProviderReturns(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		req  provider.Request
+		want float64
+	}{
+		{
+			name: "a repaint returns the whole track, not the span",
+			req: provider.Request{
+				Task: provider.TaskRepaint, DurationSec: 45,
+				SourceDurationSec: 45, RangeStartSec: 12, RangeEndSec: 16,
+			},
+			want: 45,
+		},
+		{
+			name: "a repaint whose window runs past the end grows the track",
+			req: provider.Request{
+				Task: provider.TaskRepaint, DurationSec: 45,
+				SourceDurationSec: 45, RangeStartSec: 40, RangeEndSec: 60,
+			},
+			want: 60,
+		},
+		{
+			name: "an extend is exactly its target, because it is a repaint past the end",
+			req: provider.Request{
+				Task: provider.TaskExtend, SourceDurationSec: 45, DurationSec: 75,
+			},
+			want: 75,
+		},
+		{
+			name: "nothing known means no expectation rather than an invented one",
+			req:  provider.Request{Task: provider.TaskRepaint},
+			want: 0,
+		},
+		{
+			name: "a plain generation is what was asked for",
+			req:  provider.Request{Task: provider.TaskGenerate, DurationSec: 30},
+			want: 30,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := expectedSeconds(tc.req); got != tc.want {
+				t.Errorf("expectedSeconds = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

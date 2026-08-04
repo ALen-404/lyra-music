@@ -299,9 +299,18 @@ func TestAudioTasksSendTheSourceAndTheRightTaskType(t *testing.T) {
 				t.Error("still sending repaint_start, which is not a parameter")
 			}
 		}},
-		// ACE-Step has no "extend" task type. Continuation is `complete`, and
-		// sending the Lyra verb name was sending a value the server rejects.
-		{task: TaskExtend, wantType: "complete"},
+		// This case asserted "complete" and was wrong, which is why the bug
+		// survived a test suite at all: the fixture encoded the same
+		// documentation error the client did. Continuation is a repaint of the
+		// span past the end — see the comment in Generate for the consuming
+		// code that settles it — so an extend carries a window like any other
+		// repaint.
+		{task: TaskExtend, wantType: "repaint", check: func(t *testing.T, f map[string]string) {
+			if f["repainting_start"] != "15" || f["repainting_end"] != "30" {
+				t.Errorf("extend window sent as %q–%q, want 15–30",
+					f["repainting_start"], f["repainting_end"])
+			}
+		}},
 		{task: TaskCover, wantType: "cover"},
 	} {
 		t.Run(string(tc.task), func(t *testing.T) {
@@ -313,8 +322,8 @@ func TestAudioTasksSendTheSourceAndTheRightTaskType(t *testing.T) {
 			const body = "not really audio, but bytes"
 
 			res, err := a.Generate(context.Background(), Request{
-				Prompt: "warm pad", DurationSec: 15, Task: tc.task,
-				RangeStartSec: 2, RangeEndSec: 6,
+				Prompt: "warm pad", DurationSec: 30, Task: tc.task,
+				RangeStartSec: 2, RangeEndSec: 6, SourceDurationSec: 15,
 				Source: func(context.Context) (io.ReadCloser, error) {
 					return io.NopCloser(strings.NewReader(body)), nil
 				},
@@ -752,5 +761,81 @@ func TestTheDialIsAdvertisedOnlyWhereThereIsAudioToHoldOnTo(t *testing.T) {
 		if !m.Honours(KnobAvoid) {
 			t.Errorf("tasks %v: does not advertise avoid", tc.tasks)
 		}
+	}
+}
+
+// Continuing past the end is a repaint of the span after the end, and the whole
+// fix is that arithmetic. Getting the window wrong is silent: the request
+// succeeds and returns audio, it is just not the audio anyone asked for.
+func TestExtendPaintsTheSpanPastTheEnd(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", []Task{TaskExtend})
+	res, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", Task: TaskExtend,
+		SourceDurationSec: 45, DurationSec: 75,
+		Source: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("bytes")), nil
+		},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res.Audio.Close()
+
+	if f.lastFields["task_type"] != "repaint" {
+		t.Errorf("task_type = %q — extend is a repaint of the span past the end",
+			f.lastFields["task_type"])
+	}
+	// Starting exactly at the source's end, not before it: the splice keeps
+	// every sample outside the window, so zero overlap is the only setting that
+	// leaves audio the person already has completely untouched.
+	if f.lastFields["repainting_start"] != "45" {
+		t.Errorf("repainting_start = %q, want the source's end (45)",
+			f.lastFields["repainting_start"])
+	}
+	if f.lastFields["repainting_end"] != "75" {
+		t.Errorf("repainting_end = %q, want the requested total (75)",
+			f.lastFields["repainting_end"])
+	}
+	// The window is the only record of what an extend actually asked for, since
+	// the row just says "extend".
+	if res.Meta["continuedFrom"] != 45.0 || res.Meta["continuedTo"] != 75.0 {
+		t.Errorf("meta did not record the window: from=%v to=%v",
+			res.Meta["continuedFrom"], res.Meta["continuedTo"])
+	}
+}
+
+// The task type that used to be sent. Named so that anyone who reads the docs
+// and reaches for it again finds out why it is wrong before shipping it.
+func TestExtendNeverSendsCompleteAgain(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", []Task{TaskExtend})
+	res, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", Task: TaskExtend,
+		SourceDurationSec: 10, DurationSec: 20,
+		Source: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("bytes")), nil
+		},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res.Audio.Close()
+
+	if f.lastFields["task_type"] == "complete" {
+		t.Fatal(`sending task_type "complete" again. It is instrument fill, not ` +
+			`continuation: padding_utils gives it no room to grow, batch_prep ` +
+			`discards the caller's duration when source audio is present, and its ` +
+			`instruction template names instruments. The take comes back the same ` +
+			`length, differently arranged.`)
+	}
+	if _, sent := f.lastFields["track_classes"]; sent {
+		t.Error("sent track_classes, which belongs to the instrument-fill task")
 	}
 }

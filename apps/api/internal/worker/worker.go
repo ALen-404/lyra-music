@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"sync"
 	"syscall"
 	"time"
@@ -184,12 +185,13 @@ func (w *Worker) process(parent context.Context, g *store.Generation) {
 	// so a provider that ignores the source never pays to open it, and the
 	// object is not held open while a request queues upstream.
 	if req.Task.ActsOnAudio() {
-		key, err := w.sourceKey(ctx, g)
+		key, sourceSec, err := w.sourceKey(ctx, g)
 		if err != nil {
 			// A missing source will not appear on retry.
 			w.fail(ctx, g, err, false)
 			return
 		}
+		req.SourceDurationSec = sourceSec
 		req.Source = func(ctx context.Context) (io.ReadCloser, error) {
 			obj, err := w.Storage.Open(ctx, key)
 			if err != nil {
@@ -300,22 +302,32 @@ func (w *Worker) process(parent context.Context, g *store.Generation) {
 		"id", g.ID, "key", key, "seed", g.Seed, "took", time.Since(started))
 }
 
-// expectedSeconds is how long the output should be, which is not the same as
-// what was requested once a task acts on existing audio: a repaint returns only
-// the span it replaced. Comparing that against the full requested duration
-// would fail every repaint as "truncated".
+/*
+ * expectedSeconds is how long the output should be, which is not the same as
+ * what was requested once a task acts on existing audio.
+ *
+ * This used to expect a repaint to be only as long as the span it replaced,
+ * on the belief that a repaint returns that span. It does not: ACE-Step's
+ * repaint_waveform_splice returns the whole track, blended — predicted inside
+ * the window, source outside — and concatenates any tail that runs past the
+ * source's end.
+ *
+ * The check downstream is a floor, so the old number never failed a good take.
+ * It failed the other way, which is worse and quieter: expecting four seconds
+ * of a forty-five second track meant a repaint that came back as four seconds
+ * of garbage passed the truncation check with room to spare. The assertion was
+ * there and was not measuring anything.
+ */
 func expectedSeconds(req provider.Request) float64 {
 	switch req.Task {
 	case provider.TaskRepaint:
-		if req.RangeEndSec > req.RangeStartSec {
-			return req.RangeEndSec - req.RangeStartSec
-		}
-		// Without a usable range there is nothing to compare against, so skip
-		// the length check rather than invent an expectation.
-		return 0
+		// The whole track comes back, and it grows if the window ran past the
+		// end. Whichever is longer is the honest expectation; zero when neither
+		// is known, which skips the check rather than inventing a number.
+		return math.Max(req.SourceDurationSec, req.RangeEndSec)
 	case provider.TaskExtend:
-		// An extension is longer than the source by an amount only the model
-		// decides, so a floor is the only honest expectation.
+		// An extend is a repaint of the span after the end, so its length is
+		// the target exactly rather than a floor under an unknown.
 		return req.DurationSec
 	default:
 		return req.DurationSec
@@ -325,18 +337,25 @@ func expectedSeconds(req provider.Request) float64 {
 // sourceKey resolves the audio a task acts on, refusing early and clearly when
 // the source has gone: a take built from audio nobody can find is not something
 // to discover halfway through a paid run.
-func (w *Worker) sourceKey(ctx context.Context, g *store.Generation) (string, error) {
+// It also returns how long that audio is, because the row is already in hand
+// here and continuing past the end of a take is arithmetic on its end. A second
+// lookup for a number we just read would be a round trip for nothing.
+func (w *Worker) sourceKey(ctx context.Context, g *store.Generation) (string, float64, error) {
 	if g.SourceID == nil {
-		return "", fmt.Errorf("task %q needs a source take and none was recorded", g.Task)
+		return "", 0, fmt.Errorf("task %q needs a source take and none was recorded", g.Task)
 	}
 	src, err := w.Store.GetGeneration(ctx, *g.SourceID)
 	if err != nil {
-		return "", fmt.Errorf("source take %s is gone: %w", *g.SourceID, err)
+		return "", 0, fmt.Errorf("source take %s is gone: %w", *g.SourceID, err)
 	}
 	if src.AudioKey == nil {
-		return "", fmt.Errorf("source take %s has no audio", src.ID)
+		return "", 0, fmt.Errorf("source take %s has no audio", src.ID)
 	}
-	return *src.AudioKey, nil
+	var length float64
+	if src.DurationSec != nil {
+		length = *src.DurationSec
+	}
+	return *src.AudioKey, length, nil
 }
 
 // rerollForQuality gives a take that came back silent or truncated exactly one

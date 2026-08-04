@@ -223,7 +223,10 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
         lyrics: take!.lyrics,
         provider: actingModel!.provider,
         model: actingModel!.model,
-        durationSec: requested ?? 15, task, sourceId: take!.id, count: 1,
+        // An extend says how long it wants to end up; every other verb keeps
+        // the length it started with.
+        durationSec: said.durationSec ?? requested ?? 15,
+        task, sourceId: take!.id, count: 1,
         params: take!.params,
         ...(said.range ? { rangeStartSec: said.range[0], rangeEndSec: said.range[1] } : {}),
         ...(said.strength !== undefined ? { strength: said.strength } : {}),
