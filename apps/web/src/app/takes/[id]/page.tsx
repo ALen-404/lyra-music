@@ -273,8 +273,11 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
         </div>
       )}
 
-      <div className="flex flex-wrap items-start gap-5">
-        <Sig seed={take.seed} from={take.id} size={132} className="rounded-4" />
+      <div className="flex flex-wrap items-start gap-6">
+        <Sig
+          seed={take.seed} from={take.id} size={132}
+          className="rounded-5 shadow-[0_12px_40px_rgba(0,0,0,0.5),0_0_0_1px_rgba(255,255,255,0.06)]"
+        />
         <div className="min-w-[260px] flex-1">
           {/* The prompt titles a run; up to eight takes share it exactly. A
               take gets a name of its own the moment anyone wants to tell two
@@ -444,7 +447,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
       {run && run.takes.length > 1 && <Compare takes={run.takes} />}
 
       {take.status === "succeeded" ? (
-        <div className="mt-6">
+        <div className="panel mt-6 px-4 py-3">
           <Waveform
             url={audioUrl(take.id)}
             seed={take.seed}

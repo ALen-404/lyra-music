@@ -193,8 +193,18 @@ function Create() {
         </div>
       )}
 
-      <div className="pane">
-        <h1 className="title" tabIndex={-1}>Create</h1>
+      <div className="pane max-w-[820px]">
+        {/* The one screen that is allowed a display size: it is the front door,
+            and the door was previously a form label. */}
+        <h1
+          className="title mt-[4vh] text-center text-[clamp(1.6rem,3.2vw,2.1rem)]"
+          tabIndex={-1}
+        >
+          What should exist?
+        </h1>
+        <p className="sub mb-7 text-center">
+          Describe it once. Roll it until it is right. Every take keeps its recipe.
+        </p>
 
         {/* Arriving with a recipe is a deliberate act, so the form says whose
             it is and offers the way out. Without this the fields are simply
@@ -232,7 +242,7 @@ function Create() {
         )}
 
         {presets.length > 0 && (
-          <div className="mt-[22px] mb-3.5 flex flex-wrap items-center gap-1.5">
+          <div className="mt-[22px] mb-3.5 flex flex-wrap items-center justify-center gap-1.5">
             <span className="label mr-1">start from</span>
             {presets.map((p) => (
               <button
@@ -246,19 +256,23 @@ function Create() {
           </div>
         )}
 
-        {/* The prompt is the one thing on this screen that matters most, so it
-            is the only thing set at reading size. */}
+        {/* One card is the instrument. Prompt on top at reading size, the
+            knobs in its footer, the verb on the card itself — the parts were
+            previously scattered down the page with the button at the end of
+            the scroll, which is the opposite of how every tool people love
+            arranges the same five controls. */}
+        <div className="panel p-0">
         <textarea
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          rows={2}
+          rows={3}
           aria-label="Prompt"
           placeholder="Describe the style, instruments, and mood…"
-          className="field-sizing-content w-full resize-none select-text border-0 border-b border-[var(--edge)] bg-transparent pb-3 text-[1.1875rem] leading-[1.35] tracking-[-0.02em] outline-none placeholder:text-ink3"
+          className="field-sizing-content w-full resize-none select-text bg-transparent px-5 pt-5 pb-2 text-[1.1875rem] leading-[1.4] tracking-[-0.02em] outline-none placeholder:text-ink3"
         />
 
         {model?.supportsLyrics && (
-          <div className="mt-3.5">
+          <div className="mt-1 px-5">
             <button type="button" onClick={() => setWordsOpen((v) => !v)} className="btn btn-ghost">
               {wordsOpen ? <Minus size={13} /> : <Plus size={13} />}
               {lyrics.trim() ? "Words" : "Add words"}
@@ -278,9 +292,10 @@ function Create() {
           </div>
         )}
 
-        <div className="mt-[26px] flex flex-wrap items-end gap-x-[26px] gap-y-5">
+        <div className="mt-4 flex flex-wrap items-end gap-x-[26px] gap-y-5 border-t border-[var(--hairline)] px-5 pt-4">
           <label className="min-w-[210px] flex-1">
             <span className="label mb-[7px] block">model</span>
+            <span className="select">
             <select
               value={selected} onChange={(e) => setSelected(e.target.value)}
               disabled={catalog.length === 0} className="field"
@@ -293,6 +308,7 @@ function Create() {
                 )),
               )}
             </select>
+            </span>
           </label>
 
           <label className="min-w-[170px] flex-1">
@@ -303,7 +319,7 @@ function Create() {
             <input
               type="range" min={5} max={model?.maxSec ?? 30} step={5} value={duration}
               onChange={(e) => setDuration(Number(e.target.value))}
-              className="w-full accent-accent"
+              className="dial w-full"
             />
           </label>
 
@@ -325,14 +341,14 @@ function Create() {
         </div>
 
         {failure && (
-          <p className="fail mt-4 text-[0.8125rem] text-ink2">
+          <p className="fail mx-5 mt-4 text-[0.8125rem] text-ink2">
             Could not queue this run.<code>{failure}</code>
           </p>
         )}
 
         {/* Said before the click, not discovered after. A price we do not know
             is reported as unknown rather than guessed at or shown as free. */}
-        <div className="mt-[26px] flex flex-wrap items-center justify-between gap-3.5">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3.5 px-5 pb-5">
           <p className="tnum font-mono text-[0.75rem] text-ink3">
             {count} take{count > 1 ? "s" : ""}
             {model?.costPerRunUsd
@@ -350,6 +366,7 @@ function Create() {
             <Sparkles size={15} />
             {busy ? "Queueing…" : count > 1 ? `Generate ${count} takes` : "Generate"}
           </button>
+        </div>
         </div>
 
         {/* The other way in. Someone whose audio already exists should not

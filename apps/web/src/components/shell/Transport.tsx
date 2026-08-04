@@ -27,7 +27,7 @@ export function Transport() {
   // focused control above it, the toasts that stack on top of it — measures
   // from this. When there is no transport, that distance is zero.
   useEffect(() => {
-    document.documentElement.style.setProperty("--transport-h", current ? "64px" : "0px");
+    document.documentElement.style.setProperty("--transport-h", current ? "72px" : "0px");
   }, [current]);
 
   if (!current) return null;
@@ -36,12 +36,12 @@ export function Transport() {
   const progress = total > 0 ? time / total : 0;
 
   return (
-    <div className="border-t border-[var(--hairline)] bg-s1">
+    <div className="border-t border-[var(--hairline)] bg-s1/85 backdrop-blur-md">
       {/* The seek bar spans the whole transport and sits on its top edge, so
           the strip reads as one instrument rather than a row of parts. */}
-      <label className="relative block h-0.5 cursor-pointer bg-s3">
+      <label className="relative block h-[3px] cursor-pointer bg-s3">
         <span
-          className="absolute inset-y-0 left-0 w-full origin-left bg-accent"
+          className="absolute inset-y-0 left-0 w-full origin-left bg-gradient-to-r from-accent to-accent-hi"
           style={{ transform: `scaleX(${progress})` }}
         />
         <input
@@ -67,8 +67,8 @@ export function Transport() {
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {current.seed !== undefined && (
             /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={signature(current.seed, 32)} alt="" width={32} height={32}
-                 className="size-8 shrink-0 rounded-2" />
+            <img src={signature(current.seed, 40)} alt="" width={40} height={40}
+                 className={`size-10 shrink-0 rounded-3 ${playing ? "shadow-[0_0_16px_rgba(124,92,255,0.35)]" : ""}`} />
           )}
           <div className="min-w-0">
             <p className="truncate text-[0.8125rem] leading-tight">{current.prompt}</p>

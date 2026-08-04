@@ -67,10 +67,10 @@ export function Waveform({
         // Audio is fetched from the API origin, which may require the session
         // cookie; without this the waveform silently fails when a password is set.
         fetchParams: { credentials: "include" },
-        height: 48,
+        height: 56,
         // Unplayed audio is a neutral so it stays legible without competing;
         // the accent is reserved for how far you have listened.
-        waveColor: "#676771",
+        waveColor: "#75757f",
         progressColor: tone === "src" ? "#4fc3a9" : "#7c5cff",
         cursorWidth: 0,
         barWidth: 2,
@@ -209,7 +209,7 @@ export function Waveform({
          * apology for not having one.
          */
         <div className="absolute inset-0 flex items-center opacity-40">
-          <Bars seed={seed} count={96} height={48} />
+          <Bars seed={seed} count={96} height={56} />
         </div>
       )}
     </div>

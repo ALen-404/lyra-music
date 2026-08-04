@@ -30,10 +30,14 @@ export function Rail() {
   const answering = onlyMock ? "offline" : (catalog[0]?.provider ?? "—");
 
   return (
-    <nav className="flex h-full flex-col gap-6 border-r border-[var(--hairline)] bg-s1 px-2.5 py-4">
+    <nav className="flex h-full flex-col gap-6 border-r border-[var(--hairline)] bg-s1/70 px-3 py-5 backdrop-blur-sm">
       <div className="px-2">
-        <p className="text-[0.9375rem] leading-none font-[560] tracking-[-0.02em]">Lyra</p>
-        <p className="mt-1.5 text-[0.65rem] leading-tight text-ink3">
+        {/* The wordmark carries the only gradient in the chrome — enough to
+            say which product this is without shouting over the content. */}
+        <p className="bg-gradient-to-r from-[#b3a1ff] via-accent to-src bg-clip-text text-[1.0625rem] leading-none font-[640] tracking-[-0.02em] text-transparent">
+          Lyra
+        </p>
+        <p className="mt-2 text-[0.65rem] leading-tight text-ink3">
           Your keys, your storage,
           <br />
           your takes.
@@ -48,8 +52,10 @@ export function Rail() {
               <Link
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2.5 rounded-3 px-2 py-1.5 text-[0.8125rem] transition-[background-color,color] duration-[var(--m-1)] ease-[var(--ease-out)] hover:duration-[var(--m-0)] ${
-                  active ? "bg-s3 text-ink" : "text-ink2 hover:bg-s2 hover:text-ink"
+                className={`flex items-center gap-2.5 rounded-4 px-2.5 py-2 text-[0.8125rem] transition-[background-color,color,box-shadow] duration-[var(--m-1)] ease-[var(--ease-out)] hover:duration-[var(--m-0)] ${
+                  active
+                    ? "bg-accent/12 text-ink shadow-[inset_0_0_0_1px_rgba(124,92,255,0.22)]"
+                    : "text-ink2 hover:bg-s2 hover:text-ink"
                 }`}
               >
                 <Icon size={15} className={active ? "text-accent" : "text-ink3"} />

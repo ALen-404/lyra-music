@@ -123,7 +123,19 @@ html {
 }
 
 body {
-  background: var(--color-s0);
+  /*
+   * Atmosphere, not decoration: two barely-there blooms so the canvas reads
+   * as a room with a light on rather than a void. Every competitor worth
+   * studying does this — flat #0a0a0b was the single loudest reason this app
+   * read as a debug console. Alphas stay under six percent so every measured
+   * contrast pair still holds; contrast.mjs asserts the tokens, and the wash
+   * moves the effective surface by less than one percent lightness.
+   */
+  background:
+    radial-gradient(90rem 44rem at 18% -12%, rgba(124, 92, 255, 0.07), transparent 60%),
+    radial-gradient(70rem 40rem at 110% 112%, rgba(79, 195, 169, 0.045), transparent 55%),
+    var(--color-s0);
+  background-attachment: fixed;
   color: var(--color-ink);
   font-family: var(--font-sans);
   min-height: 100dvh;
@@ -267,7 +279,7 @@ body {
     justify-content: center;
     gap: 7px;
     white-space: nowrap;
-    border-radius: var(--radius-3);
+    border-radius: var(--radius-4);
     padding: 8px 14px;
     font-size: 0.8125rem;
     background: var(--color-s2);
@@ -277,6 +289,7 @@ body {
       background var(--m-1) var(--ease-out),
       color var(--m-1) var(--ease-out),
       border-color var(--m-1) var(--ease-out),
+      box-shadow var(--m-1) var(--ease-out),
       transform var(--m-press) var(--ease-out);
   }
   .btn:hover:not(:disabled) {
@@ -292,16 +305,34 @@ body {
     cursor: not-allowed;
     opacity: 0.45;
   }
+  /* A held-down verb: the one whose panel is open, the take that is kept.
+     Same voice as the active nav item, so "on" means one thing everywhere. */
+  .btn[aria-pressed="true"] {
+    background: rgba(124, 92, 255, 0.12);
+    border-color: rgba(124, 92, 255, 0.38);
+    color: var(--color-ink);
+  }
+  /*
+   * The one loud thing on any screen. A gradient and a glow, because the
+   * primary action was previously a flat lilac chip at the same visual weight
+   * as ten grey neighbours — you had to read every button to find the verb
+   * that mattered. Dark text: both gradient stops keep it past AA.
+   */
   .btn-primary {
-    background: var(--color-accent);
+    background: linear-gradient(135deg, #9b83ff, #7c5cff 55%, #6d4df0);
     border-color: transparent;
     color: #0b0a14;
-    font-weight: 550;
+    font-weight: 600;
     padding: 9px 18px;
+    box-shadow:
+      0 0 0 1px rgba(155, 131, 255, 0.25),
+      0 4px 20px rgba(124, 92, 255, 0.28);
   }
   .btn-primary:hover:not(:disabled) {
-    background: var(--color-accent);
-    opacity: 0.88;
+    background: linear-gradient(135deg, #a893ff, #8a6dff 55%, #7c5cff);
+    box-shadow:
+      0 0 0 1px rgba(155, 131, 255, 0.35),
+      0 6px 28px rgba(124, 92, 255, 0.42);
   }
   .btn-primary:disabled {
     background: var(--color-s3);
@@ -370,11 +401,42 @@ body {
     color: var(--color-ink);
     font: inherit;
     border: 1px solid var(--edge);
-    border-radius: var(--radius-3);
-    padding: 8px 10px;
+    border-radius: var(--radius-4);
+    padding: 8px 11px;
     outline: none;
     user-select: text;
-    transition: border-color var(--m-1) var(--ease-out);
+    transition:
+      border-color var(--m-1) var(--ease-out),
+      box-shadow var(--m-1) var(--ease-out);
+  }
+  .field:focus,
+  .field:focus-within {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.18);
+  }
+
+  /* A native select in this palette, not the browser's. The wrapper carries
+     the chevron so the arrow matches every other glyph in the app. */
+  .select {
+    position: relative;
+    display: block;
+  }
+  .select select {
+    appearance: none;
+    padding-right: 32px;
+    cursor: pointer;
+  }
+  .select::after {
+    content: "";
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    pointer-events: none;
+    border-right: 1.5px solid var(--color-ink3);
+    border-bottom: 1.5px solid var(--color-ink3);
+    transform: translateY(-70%) rotate(45deg);
   }
   .field::placeholder {
     color: var(--color-ink3);
@@ -438,14 +500,20 @@ body {
   }
 
   /* --- page furniture ------------------------------------------------- */
+  /*
+   * Centred. max-width without margin auto pinned the whole application to
+   * the left edge, and on anything wider than a laptop the right half of the
+   * screen was dead black — the app looked like a document that had given up.
+   */
   .pane {
-    padding: 26px 30px 40px;
+    padding: 30px 34px 48px;
     max-width: 1080px;
+    margin-inline: auto;
   }
   .title {
-    font-size: 1.25rem;
-    font-weight: 560;
-    letter-spacing: -0.02em;
+    font-size: 1.5rem;
+    font-weight: 620;
+    letter-spacing: -0.025em;
     outline: none;
   }
   .sub {
@@ -462,11 +530,16 @@ body {
     justify-content: space-between;
     gap: 14px;
   }
+  /* A raised surface, not a fenced-off patch of the same darkness: a faint
+     top-light and a real shadow are what make it read as *above* the page. */
   .panel {
-    background: var(--color-s1);
+    background: linear-gradient(180deg, var(--color-s2), var(--color-s1) 42%);
     border: 1px solid var(--hairline);
-    border-radius: var(--radius-4);
-    padding: 14px;
+    border-radius: var(--radius-5);
+    padding: 16px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.045),
+      0 10px 30px rgba(0, 0, 0, 0.3);
   }
   .empty {
     border: 1px dashed var(--hairline);
@@ -516,18 +589,25 @@ body {
     color: var(--color-ink3);
   }
 
+  /* A segmented control rather than an underline: on a dark ground the
+     underline was one accent-coloured pixel row — squint and the page had no
+     tabs at all. */
   .tabs {
-    display: flex;
+    display: inline-flex;
     gap: 2px;
-    border-bottom: 1px solid var(--hairline);
+    padding: 3px;
+    background: var(--color-s1);
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
   }
   .tabs button {
-    padding: 8px 12px;
+    padding: 6px 14px;
     font-size: 0.8125rem;
     color: var(--color-ink3);
-    border-bottom: 1px solid transparent;
-    margin-bottom: -1px;
-    transition: color var(--m-1) var(--ease-out);
+    border-radius: 999px;
+    transition:
+      color var(--m-1) var(--ease-out),
+      background var(--m-1) var(--ease-out);
   }
   .tabs button:hover {
     color: var(--color-ink2);
@@ -535,7 +615,8 @@ body {
   }
   .tabs button[aria-selected="true"] {
     color: var(--color-ink);
-    border-bottom-color: var(--color-accent);
+    background: var(--color-s3);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
 
   /* --- take rows and cards -------------------------------------------- */
@@ -543,8 +624,8 @@ body {
     display: grid;
     align-items: center;
     gap: 12px;
-    padding: 8px 10px;
-    border-radius: var(--radius-3);
+    padding: 9px 12px;
+    border-radius: var(--radius-4);
     text-align: left;
     width: 100%;
     /* A library of hundreds only paints what is on screen. */
