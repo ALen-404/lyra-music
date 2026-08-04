@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useMemo, useState } from "react";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, Copy, Download, Pencil, RotateCw, Square, Star, Trash2 } from "lucide-react";
@@ -25,6 +25,7 @@ import { Waveform } from "@/components/Waveform";
 import { Compare } from "@/components/Compare";
 import { Rename } from "@/components/Rename";
 import { TakeRow } from "@/components/TakeRow";
+import { Repair, type RepairRequest } from "@/components/Repair";
 
 /** A meta value as one line. Nested objects get their own key list. */
 function renderMeta(v: unknown): React.ReactNode {
@@ -59,7 +60,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
   const { id } = use(params);
   const { takeById, modelOf, childrenOf, runById, catalog, queue, toggleFavourite, remove, rename, stop, loading, fetchTake } =
     useStore();
-  const { play, current, playing, time, seek } = usePlayer();
+  const { play, current, playing, time, seek, toggle } = usePlayer();
   const toast = useToast();
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("reported");
@@ -68,7 +69,14 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
   // user has not picked yet — the API refuses a repaint without a range, so
   // there is no sensible default to invent.
   const [range, setRange] = useState<[number, number] | null>(null);
-  const [picking, setPicking] = useState(false);
+  // Which verb is being set up, if any. A verb used to fire on its first click
+  // carrying the source's prompt verbatim; now it opens a panel that lets you
+  // say what should be different, which is the entire point of the verb.
+  const [arming, setArming] = useState<Exclude<Task, "generate"> | null>(null);
+  // Where "hear just this" should stop. A ref rather than state: it is read by
+  // an effect that already runs on every tick of the transport, and putting it
+  // in state would re-render the page four times a second to no purpose.
+  const stopAt = useRef<number | null>(null);
 
   const take = takeById(id);
 
@@ -127,6 +135,18 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
     return null;
   }, [take, generatedBy, catalog]);
 
+  // Stop where the audition was asked to stop. The transport plays takes, not
+  // ranges, so the range is enforced from here — within a tick of the clock,
+  // which is close enough to judge a boundary by ear and far cheaper than
+  // running a second audio element to be exact.
+  useEffect(() => {
+    if (stopAt.current === null || !playing) return;
+    if (time >= stopAt.current) {
+      stopAt.current = null;
+      toggle();
+    }
+  }, [time, playing, toggle]);
+
   if (!take) {
     return (
       <div className="pane">
@@ -174,33 +194,45 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
     );
   }
 
-  /** Act on this take's audio rather than its recipe. */
-  function act(task: Task) {
-    if (task === "repaint" && !range) {
-      // Arm the picker instead of sending a request the API will refuse.
-      setPicking(true);
-      toast.ok("Drag across the waveform to choose the part to redo.");
-      return;
-    }
+  /**
+   * Run a verb against this take's audio, with whatever the panel was told.
+   *
+   * The prompt comes from the panel rather than from the take, because a
+   * derivation whose description is copied verbatim from its source is a
+   * reroll wearing the name of a verb. Everything else is carried: an
+   * extension generated without the tempo and key its source was generated at
+   * is a continuation of something else.
+   */
+  function act(task: Exclude<Task, "generate">, said: RepairRequest) {
     void derive(
       {
-        prompt: take!.prompt || (take!.name ?? "the audio I brought"),
+        prompt: said.prompt,
         lyrics: take!.lyrics,
         provider: actingModel!.provider,
         model: actingModel!.model,
         durationSec: requested ?? 15, task, sourceId: take!.id, count: 1,
-        // Carried through like rollAgain does: an extension generated without
-        // the tempo and key its source was generated at is a continuation of
-        // something else.
         params: take!.params,
-        ...(task === "repaint" && range
-          ? { rangeStartSec: range[0], rangeEndSec: range[1] }
-          : {}),
+        ...(said.range ? { rangeStartSec: said.range[0], rangeEndSec: said.range[1] } : {}),
+        ...(said.strength !== undefined ? { strength: said.strength } : {}),
+        ...(said.avoid ? { avoid: said.avoid } : {}),
       },
-      `Queued: ${TASK_LABELS[task as Exclude<Task, "generate">].toLowerCase()}.`,
+      `Queued: ${TASK_LABELS[task].toLowerCase()}.`,
     );
-    setPicking(false);
+    setArming(null);
     setRange(null);
+  }
+
+  /**
+   * Play a stretch and stop at its end.
+   *
+   * Auditioning the span you are about to destroy is the one thing that makes
+   * a repaint boundary decidable, and nothing else in the app can do it: the
+   * transport plays a take, not a range.
+   */
+  function hear(from: number, to: number) {
+    if (current?.id !== take!.id) play(take!);
+    seek(from);
+    stopAt.current = to;
   }
 
   function copyRecipe() {
@@ -337,12 +369,11 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
               .map((t) => (
                 <button
                   key={t} type="button" className="btn btn-sm" title={TASK_HINTS[t]}
-                  aria-pressed={t === "repaint" ? picking : undefined}
-                  onClick={() => act(t)}
+                  aria-pressed={arming === t}
+                  aria-expanded={arming === t}
+                  onClick={() => setArming(arming === t ? null : t)}
                 >
-                  {t === "repaint" && range
-                    ? `Redo ${clock(range[0])}–${clock(range[1])}`
-                    : TASK_LABELS[t]}
+                  {TASK_LABELS[t]}
                 </button>
               ))}
             </div>
@@ -422,21 +453,20 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             currentTime={time}
             onSeek={(s) => { if (!active) play(take); seek(s); }}
             selection={range}
-            onSelect={picking ? setRange : undefined}
+            onSelect={arming === "repaint" ? setRange : undefined}
           />
-          {picking && (
-            <p className="mt-2 flex items-center gap-2.5 font-mono text-[0.65rem] text-ink3">
-              {range
-                ? <>redoing {clock(range[0])}–{clock(range[1])}, keeping the rest</>
-                : <>drag across the waveform to choose the part to redo</>}
-              <button
-                type="button"
-                onClick={() => { setPicking(false); setRange(null); }}
-                className="text-ink3 underline underline-offset-2 hover:text-ink2"
-              >
-                cancel
-              </button>
-            </p>
+          {arming && actingModel && (
+            <Repair
+              take={take}
+              task={arming}
+              model={model}
+              runsOn={`${actingModel.model} · ${actingModel.provider}`}
+              range={range}
+              onRange={setRange}
+              onPlayRange={hear}
+              onCancel={() => { setArming(null); setRange(null); }}
+              onSubmit={(said) => act(arming, said)}
+            />
           )}
         </div>
       ) : take.status === "failed" ? (

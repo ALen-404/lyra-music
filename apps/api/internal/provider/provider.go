@@ -61,6 +61,21 @@ type Request struct {
 	// RangeStartSec and RangeEndSec bound the span a repaint replaces.
 	RangeStartSec float64 `json:"rangeStartSec,omitempty"`
 	RangeEndSec   float64 `json:"rangeEndSec,omitempty"`
+
+	// Strength is how far the result may travel from the audio it is made
+	// from: 0 keeps as much of the source as the model can, 1 gives it a free
+	// hand. Nil means "whatever the model does by default", which is not the
+	// same as 0 and must not be sent as one.
+	//
+	// One number, because the user's question is one question. Backends do not
+	// agree on which end of their own dial is which — ACE-Step's repaint
+	// strength counts up from the source and its cover strength counts down to
+	// it — and that disagreement is the provider's problem to absorb, not
+	// something to make a person hold in their head.
+	Strength *float64 `json:"strength,omitempty"`
+
+	// Avoid is what the result should not contain. Empty means no opinion.
+	Avoid string `json:"avoid,omitempty"`
 }
 
 // Progress is emitted while a generation runs. Percent is best-effort: hosted
@@ -89,6 +104,21 @@ type Result struct {
 	Meta map[string]any
 }
 
+// Knob is a control a model honours beyond the prompt and the seed. Declared
+// per model for the same reason Tasks is: a control that does nothing is worse
+// than one that is absent, because the user believes they said something.
+type Knob string
+
+const (
+	// KnobStrength is Request.Strength — how far from the source.
+	KnobStrength Knob = "strength"
+	// KnobAvoid is Request.Avoid — a negative prompt.
+	KnobAvoid Knob = "avoid"
+)
+
+// Valid guards against a knob arriving from a request body.
+func (k Knob) Valid() bool { return k == KnobStrength || k == KnobAvoid }
+
 // Model is one generation model exposed by a provider.
 type Model struct {
 	ID             string  `json:"id"`
@@ -107,6 +137,20 @@ type Model struct {
 	// generate-only, which is the honest default: a verb should appear only
 	// where it works, and a dead button is worse than an absent one.
 	Tasks []Task `json:"tasks,omitempty"`
+
+	// Knobs this model honours. Empty means the prompt and the seed are the
+	// only things a caller can move.
+	Knobs []Knob `json:"knobs,omitempty"`
+}
+
+// Honours reports whether this model reads a knob.
+func (m Model) Honours(k Knob) bool {
+	for _, have := range m.Knobs {
+		if have == k {
+			return true
+		}
+	}
+	return false
 }
 
 // Supports reports whether this model can perform a task.

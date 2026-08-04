@@ -551,3 +551,206 @@ func TestAMatchingSeedIsRecordedOnBothSides(t *testing.T) {
 			f.lastInput["batch_size"])
 	}
 }
+
+// One dial in Lyra is two fields upstream, and they point opposite ways.
+//
+// The direction is settled by ACE-Step's own arithmetic — repaint resolves to
+// `injection_ratio = 1 - repaint_strength`, and injection is how much source is
+// put back — rather than by its prose, which contradicts itself. Getting this
+// backwards would be silent: every run would still succeed, and every result
+// would be the opposite of what was asked for.
+func TestOneDialBecomesTwoOpposingFields(t *testing.T) {
+	far := 0.8
+	for _, tc := range []struct {
+		task      Task
+		field     string
+		want      string
+		absent    string
+		wantLabel string
+	}{
+		{task: TaskRepaint, field: "repaint_strength", want: "0.8",
+			absent: "audio_cover_strength", wantLabel: "counts up from the source"},
+		{task: TaskCover, field: "audio_cover_strength", want: "0.19999999999999996",
+			absent: "repaint_strength", wantLabel: "counts down to the source"},
+	} {
+		t.Run(string(tc.task), func(t *testing.T) {
+			f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+			srv := f.server(t)
+			defer srv.Close()
+
+			a := NewACEStep(srv.URL, "", []Task{TaskRepaint, TaskCover})
+			res, err := a.Generate(context.Background(), Request{
+				Prompt: "warm pad", DurationSec: 15, Task: tc.task,
+				RangeStartSec: 2, RangeEndSec: 6, Strength: &far,
+				Source: func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(strings.NewReader("bytes")), nil
+				},
+			}, func(Progress) {})
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			defer res.Audio.Close()
+
+			if got := f.lastFields[tc.field]; got != tc.want {
+				t.Errorf("%s = %q, want %q (%s)", tc.field, got, tc.want, tc.wantLabel)
+			}
+			if _, sent := f.lastFields[tc.absent]; sent {
+				t.Errorf("sent %s on a %s, which reads it as the other end of the dial",
+					tc.absent, tc.task)
+			}
+			// Recorded under the name that crossed the wire, so the row can be
+			// checked against the server rather than against Lyra's vocabulary.
+			if res.Meta[tc.field] == nil {
+				t.Errorf("meta did not record %s", tc.field)
+			}
+		})
+	}
+}
+
+// Repaint's number is only read in balanced mode; the other two modes pin it to
+// an end. Sent explicitly so a server-side default cannot discard the request.
+func TestRepaintStrengthIsSentWithTheModeThatReadsIt(t *testing.T) {
+	mid := 0.5
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", []Task{TaskRepaint})
+	res, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Task: TaskRepaint,
+		RangeStartSec: 2, RangeEndSec: 6, Strength: &mid,
+		Source: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("bytes")), nil
+		},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res.Audio.Close()
+
+	if f.lastFields["repaint_mode"] != "balanced" {
+		t.Errorf("repaint_mode = %q, want balanced — the only mode that reads the strength",
+			f.lastFields["repaint_mode"])
+	}
+}
+
+// Nil is not zero. Zero says "stay as close to the source as you can", which is
+// a request; nil says nothing at all and must leave the model's default alone.
+func TestAnAbsentDialSendsNothing(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", []Task{TaskRepaint})
+	res, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Task: TaskRepaint,
+		RangeStartSec: 2, RangeEndSec: 6,
+		Source: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("bytes")), nil
+		},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res.Audio.Close()
+
+	for _, k := range []string{"repaint_strength", "repaint_mode", "audio_cover_strength"} {
+		if v, sent := f.lastFields[k]; sent {
+			t.Errorf("sent %s=%q with no dial set", k, v)
+		}
+	}
+
+	zero := 0.0
+	res2, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Task: TaskRepaint,
+		RangeStartSec: 2, RangeEndSec: 6, Strength: &zero,
+		Source: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("bytes")), nil
+		},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res2.Audio.Close()
+	if f.lastFields["repaint_strength"] != "0" {
+		t.Errorf("strength 0 sent as %q — asking to stay put must not look like not asking",
+			f.lastFields["repaint_strength"])
+	}
+}
+
+// Extending has no span to hold on to, so a dial sent with one would be a
+// number the server reads for a different purpose or ignores. Either way the
+// row would claim something that did not happen.
+func TestExtendCarriesNoDial(t *testing.T) {
+	far := 0.9
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", []Task{TaskExtend})
+	res, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Task: TaskExtend, Strength: &far,
+		Source: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("bytes")), nil
+		},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res.Audio.Close()
+
+	for _, k := range []string{"repaint_strength", "audio_cover_strength"} {
+		if v, sent := f.lastFields[k]; sent {
+			t.Errorf("extend sent %s=%q", k, v)
+		}
+	}
+}
+
+func TestWhatToAvoidReachesTheModel(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", nil)
+	res, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Avoid: "drums, spoken word",
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res.Audio.Close()
+
+	// lastInput rather than lastFields: with no source there is nothing to
+	// upload, so this one goes as JSON.
+	if f.lastInput["lm_negative_prompt"] != "drums, spoken word" {
+		t.Errorf("lm_negative_prompt = %v", f.lastInput["lm_negative_prompt"])
+	}
+	if res.Meta["lm_negative_prompt"] != "drums, spoken word" {
+		t.Errorf("meta did not record what it was told to avoid: %v", res.Meta["lm_negative_prompt"])
+	}
+}
+
+// The dial only means something where there is a source. A build with no audio
+// verbs enabled must not advertise it, or the UI renders a control that cannot
+// be used on anything.
+func TestTheDialIsAdvertisedOnlyWhereThereIsAudioToHoldOnTo(t *testing.T) {
+	for _, tc := range []struct {
+		tasks []Task
+		want  bool
+	}{
+		{tasks: nil, want: false},
+		{tasks: []Task{TaskExtend}, want: false},
+		{tasks: []Task{TaskRepaint}, want: true},
+		{tasks: []Task{TaskCover}, want: true},
+	} {
+		a := NewACEStep("http://example.invalid", "", tc.tasks)
+		m := a.withTasks(Model{ID: "x"})
+		if got := m.Honours(KnobStrength); got != tc.want {
+			t.Errorf("tasks %v: honours strength = %v, want %v", tc.tasks, got, tc.want)
+		}
+		// Every build reads a negative prompt, source or no source.
+		if !m.Honours(KnobAvoid) {
+			t.Errorf("tasks %v: does not advertise avoid", tc.tasks)
+		}
+	}
+}

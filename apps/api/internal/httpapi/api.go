@@ -37,6 +37,11 @@ const maxDurationSec = 300
 // else's money.
 const maxTakes = 8
 
+// maxAvoidBytes caps the negative prompt. The body is already limited to a
+// megabyte; this is about the field being a phrase rather than a document,
+// since it is a list of things to steer away from and not lyrics.
+const maxAvoidBytes = 2000
+
 type API struct {
 	Store    *store.Store
 	Storage  storage.Backend
@@ -182,6 +187,14 @@ type createGenerationBody struct {
 	SourceID      *uuid.UUID `json:"sourceId"`
 	RangeStartSec *float64   `json:"rangeStartSec"`
 	RangeEndSec   *float64   `json:"rangeEndSec"`
+
+	// Strength is how far from the source audio the result may travel, 0 to 1.
+	// A pointer because omitting it and asking for 0 are different requests:
+	// omitted leaves the model's default alone, 0 asks it to stay as close as
+	// it can. Refused unless the model advertises the knob.
+	Strength *float64 `json:"strength"`
+	// Avoid is what the result should not contain.
+	Avoid string `json:"avoid"`
 }
 
 // reservedParams are the input keys Lyra decides. They arrive as dedicated
@@ -212,6 +225,9 @@ var reservedParams = map[string]bool{
 	"duration": true, "seed": true,
 	"model": true, "task": true, "prompt": true, "lyrics": true,
 	"repaint_start": true, "repaint_end": true,
+	"repainting_start": true, "repainting_end": true,
+	"repaint_strength": true, "repaint_mode": true,
+	"audio_cover_strength": true, "lm_negative_prompt": true,
 	"output_format": true, "audio_format": true,
 }
 
@@ -288,6 +304,46 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "seed must not be negative")
 		return
 	}
+	/*
+	 * A knob is refused rather than dropped when the model does not read it.
+	 *
+	 * Silently ignoring it is the failure mode this codebase keeps finding in
+	 * other people's clients and in its own past: the caller said something,
+	 * the record says they said it, and nothing about the audio was different.
+	 * Better to be told now.
+	 */
+	if body.Strength != nil {
+		if *body.Strength < 0 || *body.Strength > 1 {
+			writeErr(w, http.StatusBadRequest, "strength must be between 0 and 1")
+			return
+		}
+		if !model.Honours(provider.KnobStrength) {
+			writeErr(w, http.StatusBadRequest, model.Label+" has no dial for how far from the source to go.")
+			return
+		}
+		if !body.Task.ActsOnAudio() {
+			writeErr(w, http.StatusBadRequest,
+				"strength says how far from the source to go, and generating from scratch has no source.")
+			return
+		}
+		if body.Task == provider.TaskExtend {
+			writeErr(w, http.StatusBadRequest,
+				"strength does not apply to extending: a continuation has no span to hold on to.")
+			return
+		}
+	}
+	body.Avoid = strings.TrimSpace(body.Avoid)
+	if body.Avoid != "" {
+		if len(body.Avoid) > maxAvoidBytes {
+			writeErr(w, http.StatusBadRequest,
+				fmt.Sprintf("avoid must be %d characters or fewer", maxAvoidBytes))
+			return
+		}
+		if !model.Honours(provider.KnobAvoid) {
+			writeErr(w, http.StatusBadRequest, model.Label+" does not take a list of things to avoid.")
+			return
+		}
+	}
 	if body.Count <= 0 {
 		body.Count = 1
 	}
@@ -322,6 +378,8 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		SourceID:        body.SourceID,
 		RangeStartSec:   body.RangeStartSec,
 		RangeEndSec:     body.RangeEndSec,
+		Strength:        body.Strength,
+		Avoid:           body.Avoid,
 	}, body.Count)
 	if err != nil {
 		a.Log.Error("create generation", "err", err)

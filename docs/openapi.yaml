@@ -548,6 +548,22 @@ components:
             generate-only, which is the honest default: a client should offer a
             verb only where it works. `POST /api/generations` refuses a task a
             model does not declare.
+        knobs:
+          type: array
+          items: { $ref: '#/components/schemas/Knob' }
+          description: |
+            Controls this model reads beyond the prompt and the seed. Absent
+            means there are none. Declared for the same reason `tasks` is: a
+            control that does nothing is worse than one that is absent, because
+            the user believes they said something. `POST /api/generations`
+            refuses a knob a model does not declare rather than dropping it.
+
+    Knob:
+      type: string
+      enum: [strength, avoid]
+      description: |
+        `strength` is how far from the source audio a result may travel, 0 to 1.
+        `avoid` is a negative prompt.
 
     Task:
       type: string
@@ -631,6 +647,26 @@ components:
           description: Required with rangeEndSec when task is `repaint`.
         rangeEndSec:
           type: number
+        strength:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: |
+            How far from the source audio the result may travel: 0 keeps as much
+            of it as the model can, 1 gives the model a free hand. Omitting it
+            and sending 0 are different requests — omitted leaves the model's
+            own default alone, 0 asks it to stay put — so a client that means
+            "no opinion" must omit the field rather than send zero.
+
+            Valid on `repaint` and `cover` only. Extending has no span to hold
+            on to, and generating from scratch has no source, so both are
+            refused rather than silently ignored.
+        avoid:
+          type: string
+          maxLength: 2000
+          description: |
+            What the result should not contain. Reaches ACE-Step as
+            `lm_negative_prompt`.
 
     Generation:
       type: object
@@ -681,6 +717,13 @@ components:
             an input.
         rangeStartSec: { type: number }
         rangeEndSec: { type: number }
+        strength:
+          type: number
+          description: |
+            How far from the source this take was allowed to travel. Absent
+            means the model's own default was left alone, which is not the same
+            as 0.
+        avoid: { type: string }
         qualityRetries:
           type: integer
           description: Rolls spent because the audio failed its checks.
