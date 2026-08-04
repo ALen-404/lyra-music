@@ -46,14 +46,31 @@ export function signature(seed: number, size: number): string {
   ctx.scale(dpr, dpr);
 
   const rand = rng(seed);
-  // Hue kept in a narrow band relative to its partner, so a column of forty
-  // reads as one family rather than a bag of sweets.
-  const base = seed % 360;
-  const second = (base + 40 + rand() * 60) % 360;
+  /*
+   * The hue comes from a curated set of arcs rather than the full wheel.
+   *
+   * seed % 360 could land anywhere, and "anywhere" on an HSL wheel includes
+   * olive, mustard and clay — a library of forty marks read as a bag of mixed
+   * sweets with some mud in it, and the mud sat beside the interface's violet
+   * looking like a stain. Five arcs that all flatter the palette: violet,
+   * blue, teal, magenta, rose. Still fully deterministic — same seed, same
+   * mark, forever — just never ugly. The identity of a mark was always the
+   * *pattern*, not the exact pigment.
+   */
+  const ARCS: Array<[number, number]> = [
+    [252, 285], // violet, the house hue
+    [208, 238], // blue
+    [163, 190], // teal
+    [305, 335], // magenta
+    [338, 356], // rose
+  ];
+  const [lo, hi] = ARCS[seed % ARCS.length];
+  const base = lo + (seed % 97) / 97 * (hi - lo);
+  const second = base + 18 + rand() * 26;
 
   const field = ctx.createLinearGradient(0, 0, size, size);
-  field.addColorStop(0, `hsl(${base} 58% 44%)`);
-  field.addColorStop(1, `hsl(${second} 54% 19%)`);
+  field.addColorStop(0, `hsl(${base} 62% 46%)`);
+  field.addColorStop(1, `hsl(${second} 58% 16%)`);
   ctx.fillStyle = field;
   ctx.fillRect(0, 0, size, size);
 
@@ -67,11 +84,22 @@ export function signature(seed: number, size: number): string {
       rand() * Math.PI * 2,
       rand() * Math.PI * 2 + 0.7 + rand() * 2.4,
     );
-    ctx.strokeStyle = `hsl(${(base + i * 26) % 360} 84% ${70 + rand() * 22}% / ${0.26 + rand() * 0.38})`;
+    // Strokes stay inside the mark's own family: base hue drifting a little,
+    // bright and translucent, so the arcs read as light on the field rather
+    // than a second palette fighting the first.
+    ctx.strokeStyle = `hsl(${base + i * 9} 85% ${72 + rand() * 20}% / ${0.28 + rand() * 0.38})`;
     // Scaled with the mark so a 32px row and a 320px hero read the same.
     ctx.lineWidth = (1 + rand() * 3.5) * (size / 56);
     ctx.stroke();
   }
+
+  // A breath of shade at the foot so white text or icons laid over a large
+  // mark stay legible, and small marks gain a little depth.
+  const vignette = ctx.createLinearGradient(0, size * 0.55, 0, size);
+  vignette.addColorStop(0, "rgba(8, 8, 12, 0)");
+  vignette.addColorStop(1, "rgba(8, 8, 12, 0.34)");
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, size, size);
 
   const url = canvas.toDataURL();
   cache.set(key, url);
