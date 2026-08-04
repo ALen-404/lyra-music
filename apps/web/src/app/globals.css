@@ -383,6 +383,60 @@ body {
     border-color: rgba(255, 255, 255, 0.42);
   }
 
+  /*
+   * The distance dial.
+   *
+   * Styled rather than left native because a native range input is the one
+   * control on the page that would arrive in the browser's colours instead of
+   * this one's — and it sits directly under a sentence describing what it does,
+   * where a stray blue would read as a different kind of thing.
+   *
+   * The track is one hairline and the thumb is the accent: what the eye needs
+   * is where the handle is, not how wide the groove is.
+   */
+  .dial {
+    appearance: none;
+    height: 20px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .dial::-webkit-slider-runnable-track {
+    height: 2px;
+    border-radius: 1px;
+    background: var(--hairline-2);
+  }
+  .dial::-moz-range-track {
+    height: 2px;
+    border-radius: 1px;
+    background: var(--hairline-2);
+  }
+  .dial::-webkit-slider-thumb {
+    appearance: none;
+    margin-top: -6px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--color-accent);
+    border: 2px solid var(--color-s0);
+    transition: transform var(--m-1) var(--ease-out);
+  }
+  .dial::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--color-s0);
+    border-radius: 50%;
+    background: var(--color-accent);
+  }
+  .dial:hover::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+  .dial:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.35);
+  }
+  .dial:focus-visible::-moz-range-thumb {
+    box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.35);
+  }
+
   /* --- page furniture ------------------------------------------------- */
   .pane {
     padding: 26px 30px 40px;

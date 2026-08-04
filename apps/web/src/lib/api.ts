@@ -87,6 +87,13 @@ export interface Generation {
   sourceId?: string;
   rangeStartSec?: number;
   rangeEndSec?: number;
+  /**
+   * How far from the source this take was allowed to travel, 0 to 1. Absent
+   * means the model's own default was left alone, which is not the same as 0.
+   */
+  strength?: number;
+  /** What it was asked not to contain. */
+  avoid?: string;
   /** One sentence on what to do about `error`. Derived by the server on read. */
   errorHint?: string;
   createdAt: string;
@@ -103,9 +110,18 @@ export interface Model {
   costPerRunUsd?: number;
   /** Verbs beyond plain generation. Absent means generate-only. */
   tasks?: Task[];
+  /**
+   * Controls this model reads beyond the prompt and the seed. Absent means
+   * there are none — and a control that does nothing is worse than one that is
+   * absent, because the user believes they said something.
+   */
+  knobs?: Knob[];
 }
 
 export type Task = "generate" | "extend" | "repaint" | "cover";
+
+/** A control beyond the prompt and the seed. */
+export type Knob = "strength" | "avoid";
 
 /**
  * Plain names for the verbs. The user does not need the word "repaint" — they
@@ -127,6 +143,21 @@ export function modelSupports(model: Model | null | undefined, task: Task): bool
   if (!model) return false;
   if (task === "generate") return true;
   return (model.tasks ?? []).includes(task);
+}
+
+export function modelHonours(model: Model | null | undefined, knob: Knob): boolean {
+  return (model?.knobs ?? []).includes(knob);
+}
+
+/**
+ * Whether the distance dial means anything for a verb.
+ *
+ * Only where there is a span to hold on to. A continuation has nothing to stay
+ * near, and generating from scratch has no source at all — the server refuses
+ * both, so offering the control would be offering a request that bounces.
+ */
+export function takesStrength(task: Task): boolean {
+  return task === "repaint" || task === "cover";
 }
 
 export interface Preset {
@@ -452,6 +483,16 @@ export interface CreateGenerationInput {
   sourceId?: string;
   rangeStartSec?: number;
   rangeEndSec?: number;
+  /**
+   * How far from the source the result may travel, 0 to 1.
+   *
+   * Omit for "no opinion" — sending 0 instead asks the model to stay as close
+   * to the source as it can, which is a different request and is recorded as
+   * one. Valid on repaint and cover only.
+   */
+  strength?: number;
+  /** What the result should not contain. */
+  avoid?: string;
 }
 
 /** Always returns an array — one entry per take, even when count is 1. */

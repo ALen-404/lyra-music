@@ -258,6 +258,15 @@ func writeSidecar(zw *zip.Writer, name string, g *store.Generation) error {
 	if g.RangeEndSec != nil {
 		recipe["rangeEndSec"] = *g.RangeEndSec
 	}
+	// Omitted when unset rather than written as zero: a repaint exported with
+	// "strength": 0 would replay as "stay as close to the source as you can",
+	// which is a request the original never made.
+	if g.Strength != nil {
+		recipe["strength"] = *g.Strength
+	}
+	if g.Avoid != "" {
+		recipe["avoid"] = g.Avoid
+	}
 
 	sidecar := map[string]any{
 		"id":        g.ID,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ALen-404/lyra-music/apps/api/internal/provider"
 	"github.com/ALen-404/lyra-music/apps/api/internal/store"
 )
 
@@ -145,3 +146,109 @@ func TestSidecarCanReissueARepaint(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// A knob a model cannot read is refused rather than dropped.
+//
+// Dropping it is the failure this project keeps finding in other people's
+// clients and in its own past: the caller said something, the row records that
+// they said it, and nothing about the audio is different. The request is small
+// enough to check, so it gets checked.
+func TestAKnobTheModelCannotReadIsRefused(t *testing.T) {
+	deaf := provider.Model{ID: "plain", Label: "Plain"}
+	listening := provider.Model{
+		ID: "full", Label: "Full",
+		Tasks: []provider.Task{provider.TaskRepaint, provider.TaskCover},
+		Knobs: []provider.Knob{provider.KnobStrength, provider.KnobAvoid},
+	}
+
+	if deaf.Honours(provider.KnobStrength) || deaf.Honours(provider.KnobAvoid) {
+		t.Error("a model that declared no knobs claims to honour one")
+	}
+	if !listening.Honours(provider.KnobStrength) || !listening.Honours(provider.KnobAvoid) {
+		t.Error("a model that declared its knobs does not honour them")
+	}
+	// Declaring a task is not declaring a knob. The two are separate promises,
+	// and a model can perform a verb without exposing a dial for it.
+	partial := provider.Model{
+		ID: "verbs-only", Label: "Verbs only",
+		Tasks: []provider.Task{provider.TaskRepaint},
+	}
+	if partial.Honours(provider.KnobStrength) {
+		t.Error("supporting repaint was read as supporting the dial")
+	}
+}
+
+// The parameters the dial resolves to are Lyra's to write, so the escape hatch
+// must not be able to set them behind its back — `params:{"repaint_strength":1}`
+// on a request that also carries strength would have two answers, and the one
+// the row records would lose.
+func TestTheDialsUnderlyingParamsAreReserved(t *testing.T) {
+	for _, k := range []string{
+		"repaint_strength", "repaint_mode", "audio_cover_strength",
+		"lm_negative_prompt", "repainting_start", "repainting_end",
+		// Case is not a way around it, here either.
+		"Repaint_Strength", "LM_NEGATIVE_PROMPT",
+	} {
+		if got := reservedParam(map[string]any{k: 1}); got == "" {
+			t.Errorf("params[%q] was allowed through, and would overwrite the field Lyra validated", k)
+		}
+	}
+}
+
+// Nil and zero are different requests, and a sidecar that cannot tell them
+// apart replays as something the user never asked for.
+func TestTheSidecarKeepsAnAbsentDialAbsent(t *testing.T) {
+	base := func() *store.Generation {
+		return &store.Generation{
+			ID: uuid.New(), Prompt: "warm pad", Provider: "mock", Model: "sine",
+			Status: store.StatusSucceeded, Seed: ptr(int64(1)),
+			Params: []byte(`{"durationSec":10}`), Meta: []byte(`{}`),
+			Task: "repaint", CreatedAt: time.Unix(0, 0).UTC(),
+		}
+	}
+	read := func(t *testing.T, g *store.Generation) map[string]any {
+		t.Helper()
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		if err := writeSidecar(zw, "take.json", g); err != nil {
+			t.Fatalf("writeSidecar: %v", err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := zr.File[0].Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		var out map[string]any
+		if err := json.NewDecoder(f).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		recipe, _ := out["recipe"].(map[string]any)
+		return recipe
+	}
+
+	unset := read(t, base())
+	if _, said := unset["strength"]; said {
+		t.Error("a take with no dial exported one, so replaying it would ask to stay put")
+	}
+	if _, said := unset["avoid"]; said {
+		t.Error("a take with nothing to avoid exported an avoid")
+	}
+
+	g := base()
+	zero := 0.0
+	g.Strength, g.Avoid = &zero, "drums"
+	set := read(t, g)
+	if set["strength"] != 0.0 {
+		t.Errorf("recipe.strength = %v, want 0 — asking to stay put must survive the round trip", set["strength"])
+	}
+	if set["avoid"] != "drums" {
+		t.Errorf("recipe.avoid = %v", set["avoid"])
+	}
+}

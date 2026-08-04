@@ -43,6 +43,7 @@ func (m *Mock) Models() []Model {
 		// The mock implements every verb so the whole path is exercisable with
 		// no GPU and no key. It is the reference implementation of the contract.
 		Tasks: []Task{TaskExtend, TaskRepaint, TaskCover},
+		Knobs: []Knob{KnobStrength, KnobAvoid},
 	}}
 }
 
@@ -82,6 +83,7 @@ func (m *Mock) Generate(ctx context.Context, req Request, onProgress func(Progre
 	}
 	root, quality := chordFromSeed(seed)
 	meta := buildMeta(seed, root, quality, req.Extra)
+	echoAvoid(meta, req)
 
 	// Extra["mockFailure"] makes the mock emit output that should fail Lyra's
 	// own audio assertions, so that safety net is testable without waiting for
@@ -149,9 +151,15 @@ func (m *Mock) act(ctx context.Context, req Request, dur float64) (*Result, erro
 		if req.RangeEndSec > req.RangeStartSec {
 			out = req.RangeEndSec - req.RangeStartSec
 		}
+		// How far it travels, audibly. 0 lands on the chord this seed would
+		// have given on its own; 1 is a quarter above it. A caller can hear
+		// the dial move without a GPU, which is the only reason the mock
+		// exists.
+		root *= 1 + 0.25*strengthOr(req.Strength, 0.5)
 	case TaskCover:
-		// Same length, different performance.
-		root *= 1.5
+		// Same length, different performance — and how different is the dial.
+		// Nil is 1, which is what this returned before there was one.
+		root *= 1 + 0.5*strengthOr(req.Strength, 1)
 	}
 
 	meta := buildMeta(seed, root, quality, req.Extra)
@@ -161,6 +169,14 @@ func (m *Mock) act(ctx context.Context, req Request, dur float64) (*Result, erro
 		meta["repaintedFrom"] = req.RangeStartSec
 		meta["repaintedTo"] = req.RangeEndSec
 	}
+	// Echoed for the same reason Extra is: a provider that quietly ignores a
+	// knob is indistinguishable from one that reads it unless it says so.
+	// Only where it was actually read: generating from scratch has no source to
+	// be near, so a strength recorded there would be a claim about nothing.
+	if req.Strength != nil {
+		meta["strength"] = *req.Strength
+	}
+	echoAvoid(meta, req)
 
 	return &Result{
 		Audio:       io.NopCloser(bytes.NewReader(sineChordWAV(out, root, quality))),
@@ -169,6 +185,27 @@ func (m *Mock) act(ctx context.Context, req Request, dur float64) (*Result, erro
 		DurationSec: out,
 		Meta:        meta,
 	}, nil
+}
+
+// echoAvoid records that a negative prompt arrived, on every path.
+//
+// A sine chord cannot avoid anything, and the key says so: what was received,
+// not what was honoured. That distinction is the point — it proves the value
+// crossed the boundary without claiming the audio reflects it.
+func echoAvoid(meta map[string]any, req Request) {
+	if req.Avoid != "" {
+		meta["avoidReceived"] = req.Avoid
+	}
+}
+
+// strengthOr resolves a nil dial to the model's own default. Nil and zero are
+// different requests — zero says "stay as close as you can" — so they must not
+// collapse into each other on the way in.
+func strengthOr(s *float64, dflt float64) float64 {
+	if s == nil {
+		return dflt
+	}
+	return *s
 }
 
 // buildMeta reports what this run actually did. It echoes Extra back so the

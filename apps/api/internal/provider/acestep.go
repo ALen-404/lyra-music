@@ -106,8 +106,19 @@ var defaultACEStepModels = []Model{{
 }}
 
 // withTasks stamps the operator-declared capabilities onto a model.
+//
+// The knobs are not operator-declared: every ACE-Step build reads a negative
+// prompt, and how far from the source only means anything where there is a
+// source, which is what Tasks already says.
 func (a *ACEStep) withTasks(m Model) Model {
 	m.Tasks = a.Tasks
+	m.Knobs = []Knob{KnobAvoid}
+	for _, t := range a.Tasks {
+		if t == TaskRepaint || t == TaskCover {
+			m.Knobs = append(m.Knobs, KnobStrength)
+			break
+		}
+	}
 	return m
 }
 
@@ -314,6 +325,43 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 		}
 	} else {
 		input["task_type"] = "text2music"
+	}
+
+	/*
+	 * How far from the source, in ACE-Step's two opposing dials.
+	 *
+	 * Repaint counts up from the source and cover counts down to it. From the
+	 * project's own source, not its prose — the two disagree, and the prose
+	 * loses:
+	 *
+	 *   _resolve_repaint_config: injection_ratio = 1.0 - repaint_strength
+	 *
+	 * Injection is how much of the source is put back, so repaint_strength 0 is
+	 * maximum preservation and 1 is pure diffusion. `audio_cover_strength` is
+	 * documented as the strength of the source's influence, defaulting to 1.0
+	 * with "set smaller (0.2) for style transfer" — the same axis, reversed.
+	 *
+	 * One comment in inference.py says repaint_strength runs the other way. Its
+	 * own Gradio slider, its request model and the arithmetic above all agree it
+	 * does not. Arithmetic wins.
+	 *
+	 * Extend gets nothing: continuation has no span to preserve, and sending a
+	 * number the task does not read would record a request that never happened.
+	 */
+	if req.Strength != nil {
+		switch req.Task {
+		case TaskRepaint:
+			input["repaint_strength"] = *req.Strength
+			// The default mode is the only one that reads the number at all;
+			// conservative and aggressive pin it to the ends. Sent explicitly
+			// so an operator's server-side default cannot silently ignore it.
+			input["repaint_mode"] = "balanced"
+		case TaskCover:
+			input["audio_cover_strength"] = 1 - *req.Strength
+		}
+	}
+	if req.Avoid != "" {
+		input["lm_negative_prompt"] = req.Avoid
 	}
 
 	if req.Seed != nil {
@@ -542,6 +590,14 @@ func (a *ACEStep) download(ctx context.Context, res *aceResult, asked Request, s
 			if v, ok := sent.input[k]; ok {
 				meta[k] = v
 			}
+		}
+	}
+	// The knobs, under the names they were sent with rather than Lyra's. One
+	// number leaves here as two fields pointing opposite ways, and the record of
+	// a run should say what actually crossed the wire.
+	for _, k := range []string{"repaint_strength", "audio_cover_strength", "lm_negative_prompt"} {
+		if v, ok := sent.input[k]; ok {
+			meta[k] = v
 		}
 	}
 

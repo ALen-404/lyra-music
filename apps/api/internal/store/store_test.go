@@ -458,3 +458,54 @@ func TestCancellingARunningTakeCostsItsLease(t *testing.T) {
 		t.Fatalf("SucceedGeneration on a cancelled row: want ErrLeaseLost, got %v", err)
 	}
 }
+
+// Nil and zero are different requests, and the column has to keep them apart
+// all the way through Postgres. A take stored as 0 when nobody asked for 0
+// re-runs as "stay as close to the source as you can", which is not what
+// happened the first time.
+func TestAnAbsentDialSurvivesTheRoundTripAsAbsent(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+
+	mk := func(t *testing.T, strength *float64, avoid string) *Generation {
+		t.Helper()
+		g, err := s.CreateGeneration(ctx, NewGeneration{
+			Prompt: "dial test", Provider: "mock", Model: "sine",
+			DurationSec: 5, Task: "repaint", Strength: strength, Avoid: avoid,
+		})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = s.Pool.Exec(ctx, `delete from generations where id = $1`, g.ID)
+		})
+		return g
+	}
+
+	unset := mk(t, nil, "")
+	if unset.Strength != nil {
+		t.Errorf("strength came back as %v after being left unset", *unset.Strength)
+	}
+	if unset.Avoid != "" {
+		t.Errorf("avoid came back as %q after being left unset", unset.Avoid)
+	}
+
+	zero := 0.0
+	asked := mk(t, &zero, "drums, spoken word")
+	if asked.Strength == nil || *asked.Strength != 0 {
+		t.Errorf("strength 0 came back as %v — asking to stay put must not read as not asking", asked.Strength)
+	}
+	if asked.Avoid != "drums, spoken word" {
+		t.Errorf("avoid came back as %q", asked.Avoid)
+	}
+
+	// And again on the read path, which is a different query from the insert's
+	// RETURNING and has its own column list to get wrong.
+	back, err := s.GetGeneration(ctx, asked.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if back.Strength == nil || *back.Strength != 0 || back.Avoid != "drums, spoken word" {
+		t.Errorf("re-read gave strength=%v avoid=%q", back.Strength, back.Avoid)
+	}
+}
