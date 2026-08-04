@@ -145,8 +145,17 @@ func (m *Mock) act(ctx context.Context, req Request, dur float64) (*Result, erro
 	out := dur
 	switch req.Task {
 	case TaskExtend:
-		// Longer than the source asked for, which is the whole point.
-		out = dur + 5
+		// The whole track comes back, source and continuation together, which is
+		// what the real provider does — a repaint returns the blended result,
+		// not just the span it painted. The mock returning only the new tail
+		// would have let the length assertion pass against the wrong number.
+		out = dur
+		if req.SourceDurationSec > 0 && dur <= req.SourceDurationSec {
+			// A caller that asked for no growth still gets a longer file, so a
+			// test can tell "extended" from "did nothing" without the API's
+			// validation in front of it.
+			out = req.SourceDurationSec + 5
+		}
 	case TaskRepaint:
 		if req.RangeEndSec > req.RangeStartSec {
 			out = req.RangeEndSec - req.RangeStartSec
@@ -168,6 +177,10 @@ func (m *Mock) act(ctx context.Context, req Request, dur float64) (*Result, erro
 	if req.Task == TaskRepaint {
 		meta["repaintedFrom"] = req.RangeStartSec
 		meta["repaintedTo"] = req.RangeEndSec
+	}
+	if req.Task == TaskExtend {
+		meta["continuedFrom"] = req.SourceDurationSec
+		meta["continuedTo"] = out
 	}
 	// Echoed for the same reason Extra is: a provider that quietly ignores a
 	// knob is indistinguishable from one that reads it unless it says so.

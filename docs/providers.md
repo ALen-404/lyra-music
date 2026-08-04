@@ -168,6 +168,20 @@ megabytes. Use a timeout for control-plane calls and none for the byte stream.
 If the backend can enumerate its models, use that and keep the static list as a
 fallback.
 
+**Read the code that consumes a value, not the table that declares it.** This
+is now the third time a backend's own prose has been wrong about its own
+behaviour, and each time it cost a shipped feature that quietly did nothing:
+
+| what a document said | what the executable code said |
+| --- | --- |
+| `seed` sets the seed | only when `use_random_seed` is false, which defaults true — every take recorded a seed the model never used |
+| `repaint_strength` counts down from the source | `injection_ratio = 1 - strength` counts up; the Gradio slider and the request model agree, one stale comment does not |
+| `complete` is "audio continuation" | it is instrument fill. No padding branch, the caller's duration discarded when source audio is present, and an instruction template naming instruments. Every "make it longer" came back the same length, rearranged |
+
+A schema tells you a field is accepted. A parameter table tells you what someone
+meant. Only the consuming code tells you what happens, and where they disagree
+it is the code that runs.
+
 ## Optional capabilities
 
 Two interfaces a provider may implement. Both are optional and checked by type

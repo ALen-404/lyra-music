@@ -632,6 +632,25 @@ func (a *API) checkSource(r *http.Request, body createGenerationBody) error {
 			return fmt.Errorf("the range starts past the end of that take")
 		}
 	}
+
+	/*
+	 * An extend has to actually be longer.
+	 *
+	 * durationSec means the total length you want out, so for an extend it must
+	 * exceed what the source already is — asking for thirty seconds of a
+	 * forty-five second take is not a continuation, it is a request the model
+	 * has no way to honour. This could not be checked before because "extend"
+	 * was mapped onto a task type that ignored the length entirely; now that it
+	 * is a repaint of the span past the end, the number is load-bearing and a
+	 * bad one produces a window that ends before it starts.
+	 */
+	if body.Task == provider.TaskExtend && src.DurationSec != nil {
+		if body.DurationSec <= *src.DurationSec {
+			return fmt.Errorf(
+				"that take is already %.0fs — ask for a total longer than that to continue it",
+				*src.DurationSec)
+		}
+	}
 	return nil
 }
 

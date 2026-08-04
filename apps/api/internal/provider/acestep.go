@@ -316,7 +316,46 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 			input["repainting_start"] = req.RangeStartSec
 			input["repainting_end"] = req.RangeEndSec
 		case TaskExtend:
-			input["task_type"] = "complete"
+			/*
+			 * Continuing past the end is a repaint of the span after the end.
+			 *
+			 * This used to send task_type "complete", on the authority of
+			 * docs/en/Openrouter_API_DOC.md, which tabulates it as "Audio
+			 * continuation". The project's executable code says otherwise, and
+			 * so does its own UI string ("Fill in missing tracks from source
+			 * audio... the AI generates the missing parts"):
+			 *
+			 *   padding_utils.py — only repaint and lego reach the padding
+			 *     branch; every other task, complete included, is
+			 *     "Use src_audio directly without padding". No padding, no
+			 *     room to grow into.
+			 *   batch_prep.py — with source audio present, the duration
+			 *     conditioning is taken from the source waveform and the
+			 *     caller's audio_duration is discarded.
+			 *   constants.py — TASK_INSTRUCTIONS["complete"] is
+			 *     "Complete the input track with {TRACK_CLASSES}:", and
+			 *     TRACK_CLASSES is the instrument vocabulary.
+			 *
+			 * So every "Make it longer" this product has run asked for the take
+			 * to be re-orchestrated at its existing length — and, because Lyra
+			 * sends no track_classes, with no instruments named. It came back
+			 * the same length, differently arranged.
+			 *
+			 * The real mechanism is in repaint_waveform_splice.py: the result is
+			 * the whole track, blended — predicted inside the mask, source
+			 * outside — and when the prediction runs longer than the source, the
+			 * tail past the source's end is concatenated on. Repainting the span
+			 * from the end to a later point is therefore literally outpainting.
+			 *
+			 * The window starts exactly at the source's end rather than a few
+			 * seconds before it. Overlap would give the model more context to
+			 * rhyme with, at the price of re-performing audio the person already
+			 * has and did not ask to change — and the splice blends by mask, so
+			 * with zero overlap every original sample survives untouched.
+			 */
+			input["task_type"] = "repaint"
+			input["repainting_start"] = req.SourceDurationSec
+			input["repainting_end"] = req.DurationSec
 		case TaskCover:
 			input["task_type"] = "cover"
 		default:
@@ -595,6 +634,13 @@ func (a *ACEStep) download(ctx context.Context, res *aceResult, asked Request, s
 	// The knobs, under the names they were sent with rather than Lyra's. One
 	// number leaves here as two fields pointing opposite ways, and the record of
 	// a run should say what actually crossed the wire.
+	// An extend is a repaint under the hood, so its window is the only record of
+	// what was actually asked for. Without it the row would say "extend" and
+	// carry no evidence of where the new audio was supposed to begin.
+	if asked.Task == TaskExtend {
+		meta["continuedFrom"] = asked.SourceDurationSec
+		meta["continuedTo"] = asked.DurationSec
+	}
 	for _, k := range []string{"repaint_strength", "audio_cover_strength", "lm_negative_prompt"} {
 		if v, ok := sent.input[k]; ok {
 			meta[k] = v

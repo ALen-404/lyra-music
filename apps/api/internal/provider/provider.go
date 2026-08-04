@@ -61,6 +61,13 @@ type Request struct {
 	// RangeStartSec and RangeEndSec bound the span a repaint replaces.
 	RangeStartSec float64 `json:"rangeStartSec,omitempty"`
 	RangeEndSec   float64 `json:"rangeEndSec,omitempty"`
+	// SourceDurationSec is how long the audio this task acts on actually is.
+	//
+	// Not derivable from anything else here: DurationSec is what the caller
+	// wants out, and the source stream is opened lazily by a provider that may
+	// never read it. Continuing past the end of a take is arithmetic on the
+	// end, so without this it cannot be expressed at all.
+	SourceDurationSec float64 `json:"sourceDurationSec,omitempty"`
 
 	// Strength is how far the result may travel from the audio it is made
 	// from: 0 keeps as much of the source as the model can, 1 gives it a free

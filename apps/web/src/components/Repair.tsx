@@ -67,11 +67,19 @@ const SPANS: { label: string; of: (len: number) => [number, number] | null }[] =
   { label: "The ending", of: (l) => (l >= 6 ? [Math.max(0, l - Math.min(10, l / 3)), l] : null) },
 ];
 
+/** How much longer an extend can add in one go, in seconds. */
+const ADD_CHOICES = [10, 15, 30, 60];
+
 export interface RepairRequest {
   prompt: string;
   avoid?: string;
   strength?: number;
   range?: [number, number];
+  /**
+   * Total length wanted out, for an extend. Absent for every other verb, which
+   * keep the source's length.
+   */
+  durationSec?: number;
 }
 
 /**
@@ -120,6 +128,9 @@ export function Repair({
   // already says what will happen, and is there for the second attempt — when
   // you have heard the first and know it went too far.
   const [fine, setFine] = useState(false);
+  // How many seconds to add. Only an extend reads it, and it is a real request
+  // now: the window the model paints runs from the source's end to this.
+  const [addSec, setAddSec] = useState(ADD_CHOICES[1]);
   const formRef = useRef<HTMLFormElement>(null);
   const ids = useId();
 
@@ -135,6 +146,7 @@ export function Repair({
     setAvoid(take.avoid ?? "");
     setStrength(OPENS_AT[task] ?? 0.5);
     setFine(false);
+    setAddSec(ADD_CHOICES[1]);
   }, [task, original, take.avoid]);
 
   // Escape abandons. Cmd/Ctrl+Enter commits from anywhere inside, including
@@ -175,9 +187,10 @@ export function Repair({
         : `Replaces ${span} with the same description it already had, and keeps the rest.`;
     }
     if (task === "extend") {
+      const total = clock(length + addSec);
       return changed
-        ? "Continues past the end, following the words above."
-        : "Continues past the end on the same description.";
+        ? `Keeps all ${clock(length)} and plays on to ${total}, following the words above.`
+        : `Keeps all ${clock(length)} and plays on to ${total} on the same description.`;
     }
     return changed
       ? "Performs it again from the words above."
@@ -196,6 +209,7 @@ export function Repair({
           avoid: wantsAvoid && avoid.trim() ? avoid.trim() : undefined,
           strength: wantsStrength ? strength : undefined,
           range: range ?? undefined,
+          durationSec: task === "extend" ? length + addSec : undefined,
         });
       }}
     >
@@ -249,6 +263,37 @@ export function Repair({
             placeholder="drums, spoken word"
             className="field mt-1.5"
           />
+        </>
+      )}
+
+      {task === "extend" && (
+        <>
+          <span className="label mt-4 block">How much longer</span>
+          {/*
+            * A real question now. This used to send the source's own length,
+            * on a task type that ignored it — so "Make it longer" asked for the
+            * take to be re-orchestrated at exactly the length it already was.
+            * The number is the far edge of the window the model paints, so it
+            * has to come from somebody.
+            */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <div className="flex overflow-hidden rounded-4 border border-[var(--hairline)]">
+              {ADD_CHOICES.map((n) => (
+                <button
+                  key={n} type="button" onClick={() => setAddSec(n)}
+                  aria-pressed={addSec === n}
+                  className={`tnum px-3 py-1.5 text-[0.8125rem] transition-colors duration-[var(--m-1)] ease-[var(--ease-out)] ${
+                    addSec === n ? "bg-s3 text-ink" : "text-ink3 hover:bg-s2 hover:text-ink2"
+                  }`}
+                >
+                  +{n}s
+                </button>
+              ))}
+            </div>
+            <span className="tnum text-[0.78125rem] text-ink3">
+              {clock(length)} → {clock(length + addSec)}
+            </span>
+          </div>
         </>
       )}
 
