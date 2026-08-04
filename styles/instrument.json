@@ -1,0 +1,21 @@
+{
+  "id": "instrument",
+  "label": "Instruments",
+  "order": 3,
+  "styles": [
+    { "label": "Rhodes piano" },
+    { "label": "Grand piano" },
+    { "label": "Nylon guitar" },
+    { "label": "Distorted guitar" },
+    { "label": "Upright bass" },
+    { "label": "Analogue synth" },
+    { "label": "Strings" },
+    { "label": "Brass section" },
+    { "label": "Solo cello" },
+    { "label": "Harp" },
+    { "label": "Hand percussion" },
+    { "label": "808 drums" },
+    { "label": "Brushed drums" },
+    { "label": "Choir" }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "id": "mood",
+  "label": "Mood",
+  "order": 2,
+  "styles": [
+    { "label": "Wistful" },
+    { "label": "Triumphant" },
+    { "label": "Menacing" },
+    { "label": "Hopeful" },
+    { "label": "Restless" },
+    { "label": "Tender" },
+    { "label": "Bleak" },
+    { "label": "Playful" },
+    { "label": "Hypnotic" },
+    { "label": "Euphoric" },
+    { "label": "Unhurried" },
+    { "label": "Frantic" }
+  ]
+}

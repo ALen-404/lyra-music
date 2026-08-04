@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { estimateLyricsSeconds, formatBytes, recipeOf, type Generation } from "../api";
 import { rng, barHeights, identity } from "../signature";
+import { toggleStyle } from "@/components/Styles";
 import { toRuns } from "../store";
 
 /*
@@ -154,5 +155,40 @@ describe("identity", () => {
       expect(n).toBeGreaterThanOrEqual(0);
       expect(n).toBeLessThan(2 ** 31);
     }
+  });
+});
+
+describe("toggleStyle", () => {
+  it("adds a phrase to the end, comma-joined", () => {
+    expect(toggleStyle("lo-fi hip hop", "Rhodes piano")).toBe("lo-fi hip hop, Rhodes piano");
+  });
+
+  it("starts a prompt from nothing", () => {
+    expect(toggleStyle("", "Jazz")).toBe("Jazz");
+    expect(toggleStyle("   ", "Jazz")).toBe("Jazz");
+  });
+
+  it("takes a phrase back out when it is already there", () => {
+    expect(toggleStyle("lo-fi hip hop, Rhodes piano, warm", "Rhodes piano"))
+      .toBe("lo-fi hip hop, warm");
+  });
+
+  it("matches without caring about case or padding", () => {
+    expect(toggleStyle("Jazz,  rhodes PIANO ", "Rhodes piano")).toBe("Jazz");
+  });
+
+  /*
+   * The case that makes this more than a string join: a preset already says
+   * "warm rhodes piano", so the Rhodes chip is lit — and clicking nothing
+   * should not append a second, narrower way of asking for the same thing.
+   */
+  it("does not add a phrase the prompt already contains inside a longer one", () => {
+    const prompt = "lo-fi hip hop, warm rhodes piano, soft vinyl crackle";
+    expect(toggleStyle(prompt, "Rhodes piano")).toBe(prompt);
+  });
+
+  it("leaves everything else alone", () => {
+    const before = "a, b, c";
+    expect(toggleStyle(toggleStyle(before, "d"), "d")).toBe(before);
   });
 });

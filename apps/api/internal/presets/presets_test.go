@@ -76,3 +76,54 @@ func TestLoadReportsABadPresetWithoutLosingTheGoodOnes(t *testing.T) {
 		t.Fatalf("reported %d problems, want one per bad file: %v", len(problems), problems)
 	}
 }
+
+func TestStylesLoadGroupedAndOrdered(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("b.json", `{"id":"mood","label":"Mood","order":2,"styles":[{"label":"Wistful"}]}`)
+	write("a.json", `{"id":"genre","label":"Genre","order":1,"styles":[
+		{"label":"House"},
+		{"label":"1980s","phrase":"1980s production, gated reverb"}
+	]}`)
+	// Each of these is a file one contributor could plausibly write, and none
+	// of them may stop the API from booting.
+	write("broken.json", `{"id":"x",`)
+	write("nameless.json", `{"label":"No id","styles":[{"label":"x"}]}`)
+	write("empty.json", `{"id":"empty","label":"Empty","styles":[{"label":"  "}]}`)
+	write("dupe.json", `{"id":"genre","label":"Genre again","styles":[{"label":"y"}]}`)
+	write("notes.txt", `ignored`)
+
+	groups, problems := LoadStyles(dir)
+	if len(groups) != 2 {
+		t.Fatalf("loaded %d groups, want 2: %+v", len(groups), groups)
+	}
+	if len(problems) != 4 {
+		t.Errorf("reported %d problems, want 4 (malformed, no id, empty, duplicate): %v", len(problems), problems)
+	}
+	if groups[0].ID != "genre" || groups[1].ID != "mood" {
+		t.Errorf("order is %q then %q, want genre then mood", groups[0].ID, groups[1].ID)
+	}
+
+	// Phrase is what joins the prompt; label is only what the chip says. A chip
+	// reading "1980s" that pasted "1980s" into the prompt would be a worse
+	// prompt than the one the person would have typed themselves.
+	if got := groups[0].Styles[0].Text(); got != "House" {
+		t.Errorf("Text() with no phrase = %q, want the label", got)
+	}
+	if got := groups[0].Styles[1].Text(); got != "1980s production, gated reverb" {
+		t.Errorf("Text() with a phrase = %q, want the phrase", got)
+	}
+}
+
+// A palette is a convenience. An instance without one must still generate music.
+func TestNoStylesDirectoryIsNotAnError(t *testing.T) {
+	groups, problems := LoadStyles(filepath.Join(t.TempDir(), "nope"))
+	if len(groups) != 0 || len(problems) != 0 {
+		t.Errorf("missing dir gave groups=%v problems=%v", groups, problems)
+	}
+}

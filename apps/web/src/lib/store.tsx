@@ -17,6 +17,7 @@ import {
   getCatalog,
   getLibrary,
   getPresets,
+  getStyles,
   getBatch,
   getGeneration,
   importAudio,
@@ -35,6 +36,7 @@ import {
   type Library,
   type Model,
   type Preset,
+  type StyleGroup,
   type Usage,
 } from "./api";
 
@@ -54,6 +56,7 @@ interface Store {
   takes: Generation[];
   runs: Run[];
   presets: Preset[];
+  styles: StyleGroup[];
   usage: Usage | null;
   library: Library | null;
 
@@ -162,6 +165,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [takes, setTakes] = useState<Generation[]>([]);
   const [presets, setPresets] = useState<Preset[]>([]);
+  const [styles, setStyles] = useState<StyleGroup[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [library, setLibrary] = useState<Library | null>(null);
   const [nonce, setNonce] = useState(0);
@@ -172,10 +176,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     void (async () => {
       try {
-        const [c, t, p, u, l] = await Promise.all([
+        const [c, t, p, st, u, l] = await Promise.all([
           getCatalog(),
           listGenerations(PAGE_SIZE),
           getPresets(),
+          // A palette is a convenience, and an instance with no styles
+          // directory must still boot: a rejection here would take the whole
+          // first paint down with it.
+          getStyles().catch(() => [] as StyleGroup[]),
           getUsage(),
           getLibrary(),
         ]);
@@ -184,6 +192,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setTakes(t);
         setHasMore(t.length === PAGE_SIZE);
         setPresets(p);
+        setStyles(st);
         setUsage(u);
         setLibrary(l);
         setLocked(false);
@@ -437,7 +446,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const runs = toRuns(takes);
     const runById = new Map(runs.map((r) => [r.id, r]));
     return {
-      loading, locked, error, catalog, takes, runs, presets, usage, library,
+      loading, locked, error, catalog, takes, runs, presets, styles, usage, library,
       hasMore, loadingMore, loadMore, fetchTake, fetchRun,
       takeById: (id) => byId.get(id),
       runById: (id) => runById.get(id),
@@ -456,7 +465,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       reload: () => setNonce((n) => n + 1),
       unlock: () => { setLocked(false); setLoading(true); setNonce((n) => n + 1); },
     };
-  }, [loading, locked, error, catalog, takes, presets, usage, library,
+  }, [loading, locked, error, catalog, takes, presets, styles, usage, library,
     hasMore, loadingMore, loadMore, fetchTake, fetchRun, queue, toggleFavourite, remove, rename, importFile, stop, prune]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

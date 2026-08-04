@@ -1,0 +1,27 @@
+{
+  "id": "genre",
+  "label": "Genre",
+  "order": 1,
+  "styles": [
+    { "label": "Lo-fi hip hop" },
+    { "label": "House" },
+    { "label": "Techno" },
+    { "label": "Drum and bass" },
+    { "label": "Ambient" },
+    { "label": "Indie rock" },
+    { "label": "Post-rock" },
+    { "label": "Folk" },
+    { "label": "Country" },
+    { "label": "Soul" },
+    { "label": "R&B" },
+    { "label": "Jazz" },
+    { "label": "Bossa nova" },
+    { "label": "Afrobeat" },
+    { "label": "Reggae" },
+    { "label": "Synth pop" },
+    { "label": "Shoegaze" },
+    { "label": "Metal" },
+    { "label": "Trap" },
+    { "label": "Orchestral" }
+  ]
+}

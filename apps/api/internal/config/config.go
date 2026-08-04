@@ -74,6 +74,9 @@ type Config struct {
 
 	// PresetsDir holds the starting points loaded at runtime. Missing is fine.
 	PresetsDir string
+	// StylesDir holds the clickable prompt vocabulary. Missing is fine — the
+	// prompt field still takes anything a person can type.
+	StylesDir string
 
 	S3Endpoint  string
 	S3Bucket    string
@@ -120,6 +123,7 @@ func Load() (*Config, error) {
 		Storage:              StorageKind(env("LYRA_STORAGE", string(StorageFS))),
 		DataDir:              env("LYRA_DATA_DIR", "./data/audio"),
 		PresetsDir:           env("LYRA_PRESETS_DIR", "./presets"),
+		StylesDir:            env("LYRA_STYLES_DIR", "./styles"),
 		S3Endpoint:           env("S3_ENDPOINT", ""),
 		S3Bucket:             env("S3_BUCKET", "lyra"),
 		S3AccessKey:          env("S3_ACCESS_KEY", ""),
