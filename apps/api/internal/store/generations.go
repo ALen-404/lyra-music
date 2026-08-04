@@ -87,15 +87,20 @@ type Generation struct {
 	// Nil means the model's default was left alone, which is not zero.
 	Strength *float64 `json:"strength,omitempty"`
 	// Avoid is what it was asked not to contain.
-	Avoid     string    `json:"avoid,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Avoid string `json:"avoid,omitempty"`
+	// Instrumental records that no singing was asked for.
+	Instrumental bool `json:"instrumental,omitempty"`
+	// VocalLanguage is the language the singing was asked for in.
+	VocalLanguage string    `json:"vocalLanguage,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 const generationCols = `id, project_id, name, prompt, lyrics, provider, model, params,
 	status, progress, message, error, audio_key, duration_sec, attempt,
 	seed, parent_id, batch_id, meta, quality_retries, cost_estimate_usd,
 	favourite, task, source_id, range_start_sec, range_end_sec, strength, avoid,
+	instrumental, vocal_language,
 	created_at, updated_at`
 
 func scanGeneration(row pgx.Row) (*Generation, error) {
@@ -105,6 +110,7 @@ func scanGeneration(row pgx.Row) (*Generation, error) {
 		&g.DurationSec, &g.Attempt, &g.Seed, &g.ParentID, &g.BatchID, &g.Meta,
 		&g.QualityRetries, &g.CostEstimateUSD, &g.Favourite,
 		&g.Task, &g.SourceID, &g.RangeStartSec, &g.RangeEndSec, &g.Strength, &g.Avoid,
+		&g.Instrumental, &g.VocalLanguage,
 		&g.CreatedAt, &g.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -138,6 +144,8 @@ type NewGeneration struct {
 	RangeEndSec   *float64
 	Strength      *float64
 	Avoid         string
+	Instrumental  bool
+	VocalLanguage string
 }
 
 // MintSeed returns a fresh seed for a generation.
@@ -172,13 +180,14 @@ func (s *Store) CreateGeneration(ctx context.Context, in NewGeneration) (*Genera
 		insert into generations
 			(project_id, prompt, lyrics, provider, model, params, seed,
 			 parent_id, batch_id, cost_estimate_usd,
-			 task, source_id, range_start_sec, range_end_sec, strength, avoid)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			 task, source_id, range_start_sec, range_end_sec, strength, avoid,
+			 instrumental, vocal_language)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		returning `+generationCols,
 		in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw,
 		*seed, in.ParentID, in.BatchID, in.CostEstimateUSD,
 		taskOrDefault(in.Task), in.SourceID, in.RangeStartSec, in.RangeEndSec,
-		in.Strength, in.Avoid))
+		in.Strength, in.Avoid, in.Instrumental, in.VocalLanguage))
 }
 
 // CreateBatch queues count takes of the same recipe. They share a batch_id and
@@ -223,13 +232,14 @@ func (s *Store) CreateBatch(ctx context.Context, in NewGeneration, count int) ([
 			insert into generations
 				(project_id, prompt, lyrics, provider, model, params, seed,
 				 parent_id, batch_id, cost_estimate_usd,
-				 task, source_id, range_start_sec, range_end_sec, strength, avoid)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+				 task, source_id, range_start_sec, range_end_sec, strength, avoid,
+				 instrumental, vocal_language)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 			returning `+generationCols,
 			in.ProjectID, in.Prompt, in.Lyrics, in.Provider, in.Model, raw,
 			seed, in.ParentID, batchID, in.CostEstimateUSD,
 			taskOrDefault(in.Task), in.SourceID, in.RangeStartSec, in.RangeEndSec,
-			in.Strength, in.Avoid))
+			in.Strength, in.Avoid, in.Instrumental, in.VocalLanguage))
 		if err != nil {
 			return nil, err
 		}

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Minus, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
-import { estimateLyricsSeconds, recipeOf, type Preset } from "@/lib/api";
+import { estimateLyricsSeconds, recipeOf, VOCAL_LANGUAGES, type Preset } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
 import { firstRunSeen } from "@/lib/firstRun";
@@ -37,6 +37,8 @@ function Create() {
   const [prompt, setPrompt] = useState("");
   const [lyrics, setLyrics] = useState("");
   const [wordsOpen, setWordsOpen] = useState(false);
+  const [instrumental, setInstrumental] = useState(false);
+  const [language, setLanguage] = useState("");
   const [selected, setSelected] = useState("");
   const [duration, setDuration] = useState(15);
   const [count, setCount] = useState(2);
@@ -114,11 +116,11 @@ function Create() {
   // Lyrics that outrun the take get truncated by the model, which is much
   // easier to explain here than after the fact.
   const lyricsWarning = useMemo(() => {
-    if (!model?.supportsLyrics || !lyrics.trim()) return null;
+    if (!model?.supportsLyrics || instrumental || !lyrics.trim()) return null;
     const needed = estimateLyricsSeconds(lyrics);
     if (needed <= duration * 1.15) return null;
     return `Your words run about ${Math.round(needed)}s; this take is ${duration}s — the model will drop lines.`;
-  }, [lyrics, duration, model]);
+  }, [lyrics, duration, model, instrumental]);
 
   const onlyMock = catalog.length > 0 && catalog.every((c) => c.provider === "mock");
 
@@ -139,6 +141,7 @@ function Create() {
     // A preset is a fresh start, so it drops whatever a take carried in.
     setCarried(null);
     setFrom(null);
+    setInstrumental(false);
   }
 
   async function generate() {
@@ -148,7 +151,12 @@ function Create() {
     try {
       const created = await queue({
         prompt: prompt.trim(),
-        lyrics: model.supportsLyrics ? lyrics : "",
+        // The provider decides how to say "no singing" to its own model; a
+        // caller that writes marker text into lyrics is guessing at a
+        // convention it has no business knowing.
+        lyrics: model.supportsLyrics && !instrumental ? lyrics : "",
+        instrumental: instrumental || undefined,
+        vocalLanguage: !instrumental && language ? language : undefined,
         provider: model.provider,
         model: model.id,
         durationSec: duration,
@@ -292,15 +300,49 @@ function Create() {
 
         {model?.supportsLyrics && (
           <div className="mt-1 px-5">
-            <button type="button" onClick={() => setWordsOpen((v) => !v)} className="btn btn-ghost">
-              {wordsOpen ? <Minus size={13} /> : <Plus size={13} />}
-              {lyrics.trim() ? "Words" : "Add words"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button" onClick={() => setWordsOpen((v) => !v)}
+                className="btn btn-ghost" disabled={instrumental}
+              >
+                {wordsOpen ? <Minus size={13} /> : <Plus size={13} />}
+                {lyrics.trim() ? "Words" : "Add words"}
+              </button>
+              {/*
+                * The toggle owns the words, the way every tool in this field
+                * does it: your lyrics stay in the box, greyed, and come back
+                * when you turn it off. Nothing is thrown away for changing
+                * your mind about whether anyone sings.
+                */}
+              <button
+                type="button" className="btn btn-sm" aria-pressed={instrumental}
+                onClick={() => {
+                  setInstrumental((v) => !v);
+                  if (!instrumental) setWordsOpen(false);
+                }}
+              >
+                Instrumental
+              </button>
+              {!instrumental && (
+                <span className="select ml-auto w-auto">
+                  <select
+                    value={language} onChange={(e) => setLanguage(e.target.value)}
+                    aria-label="Language to sing in"
+                    className="field w-auto py-1.5 text-[0.78125rem]"
+                  >
+                    {VOCAL_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>{l.label}</option>
+                    ))}
+                  </select>
+                </span>
+              )}
+            </div>
             <div className="reveal" data-open={wordsOpen}>
               <div>
                 <textarea
                   value={lyrics} onChange={(e) => setLyrics(e.target.value)}
                   rows={5} aria-label="Lyrics" placeholder={"[verse]\n…"}
+                  disabled={instrumental}
                   className="field mt-2 resize-y text-[0.8125rem] leading-relaxed"
                 />
                 {lyricsWarning && (

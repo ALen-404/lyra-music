@@ -198,6 +198,12 @@ type createGenerationBody struct {
 	Strength *float64 `json:"strength"`
 	// Avoid is what the result should not contain.
 	Avoid string `json:"avoid"`
+	// Instrumental asks for no singing. The provider decides how to say that
+	// to its model; callers do not put marker text in `lyrics` themselves.
+	Instrumental bool `json:"instrumental"`
+	// VocalLanguage is a short code — "en", "ja", "yue". Empty leaves it to
+	// the model, and it is refused rather than ignored when unrecognised.
+	VocalLanguage string `json:"vocalLanguage"`
 }
 
 // reservedParams are the input keys Lyra decides. They arrive as dedicated
@@ -228,6 +234,7 @@ var reservedParams = map[string]bool{
 	"duration": true, "seed": true,
 	"model": true, "task": true, "prompt": true, "lyrics": true,
 	"repaint_start": true, "repaint_end": true,
+	"vocal_language": true, "instrumental": true,
 	"repainting_start": true, "repainting_end": true,
 	"repaint_strength": true, "repaint_mode": true,
 	"audio_cover_strength": true, "lm_negative_prompt": true,
@@ -335,6 +342,22 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	/*
+	 * A language the model was not trained on is refused, not forwarded.
+	 *
+	 * Upstream does no validation: the value is tokenised into the metadata
+	 * header verbatim, so "english" instead of "en" does not fail — it poisons
+	 * the header and the take comes back sung in whatever the model guessed.
+	 * Silently accepting it would be a control that does nothing, which is the
+	 * one thing this endpoint refuses to ship.
+	 */
+	body.VocalLanguage = strings.ToLower(strings.TrimSpace(body.VocalLanguage))
+	if !provider.ValidVocalLanguage(body.VocalLanguage) {
+		writeErr(w, http.StatusBadRequest,
+			fmt.Sprintf("%q is not a language this model sings in — use a short code like \"en\", \"ja\" or \"yue\".",
+				body.VocalLanguage))
+		return
+	}
 	body.Avoid = strings.TrimSpace(body.Avoid)
 	if body.Avoid != "" {
 		if len(body.Avoid) > maxAvoidBytes {
@@ -383,6 +406,8 @@ func (a *API) createGeneration(w http.ResponseWriter, r *http.Request) {
 		RangeEndSec:     body.RangeEndSec,
 		Strength:        body.Strength,
 		Avoid:           body.Avoid,
+		Instrumental:    body.Instrumental,
+		VocalLanguage:   body.VocalLanguage,
 	}, body.Count)
 	if err != nil {
 		a.Log.Error("create generation", "err", err)

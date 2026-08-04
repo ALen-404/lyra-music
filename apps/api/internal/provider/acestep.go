@@ -292,6 +292,28 @@ func (a *ACEStep) Generate(ctx context.Context, req Request, onProgress func(Pro
 		"duration":     req.DurationSec,
 		"audio_format": "wav",
 	}
+	/*
+	 * No singing, in the one form this model was trained on.
+	 *
+	 * There is no `instrumental` field on /release_task — the request builder
+	 * drops unknown keys without complaint, so sending one would produce a
+	 * vocal track and no error. The pair below is what the project's own
+	 * training pipeline writes for every instrumental sample:
+	 *
+	 *   lyrics         "[Instrumental]"   (not "[inst]", a different token
+	 *                                      sequence that appears in a doc line
+	 *                                      and nowhere in training)
+	 *   vocal_language "unknown"
+	 *
+	 * Empty lyrics is not the same thing: it feeds the encoder a string that
+	 * appears nowhere in training either.
+	 */
+	if req.Instrumental {
+		input["lyrics"] = "[Instrumental]"
+		input["vocal_language"] = "unknown"
+	} else if req.VocalLanguage != "" {
+		input["vocal_language"] = req.VocalLanguage
+	}
 	if req.Model != "" {
 		input["model"] = req.Model
 	}
@@ -813,12 +835,26 @@ func (a *ACEStep) send(req *http.Request, phase string) ([]byte, error) {
 
 // putIfSet skips nulls and empty strings so an absent field does not become a
 // chip claiming the model detected nothing.
+/*
+ * putIfSet records a reported value, and refuses to record a non-answer as one.
+ *
+ * ACE-Step's normalize_metas fills every field it could not determine with the
+ * literal string "N/A" — never null, never empty. So a take whose key the model
+ * never worked out came back with keyScale set, and everything downstream
+ * treated that as a fact: the library row printed "N/A" where the key goes, and
+ * "Ask for these next time" offered to send `key_scale: "N/A"` back, which
+ * poisons the metadata header rather than leaving the field open.
+ *
+ * "The model did not say" and "the model said N/A" are the same thing, and the
+ * honest representation of both is an absent key.
+ */
 func putIfSet(m map[string]any, key string, v any) {
 	switch t := v.(type) {
 	case nil:
 		return
 	case string:
-		if strings.TrimSpace(t) == "" {
+		blank := strings.TrimSpace(t)
+		if blank == "" || strings.EqualFold(blank, "n/a") {
 			return
 		}
 	}

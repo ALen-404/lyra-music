@@ -267,6 +267,12 @@ func writeSidecar(zw *zip.Writer, name string, g *store.Generation) error {
 	if g.Avoid != "" {
 		recipe["avoid"] = g.Avoid
 	}
+	if g.Instrumental {
+		recipe["instrumental"] = true
+	}
+	if g.VocalLanguage != "" {
+		recipe["vocalLanguage"] = g.VocalLanguage
+	}
 
 	sidecar := map[string]any{
 		"id":        g.ID,

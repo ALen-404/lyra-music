@@ -839,3 +839,96 @@ func TestExtendNeverSendsCompleteAgain(t *testing.T) {
 		t.Error("sent track_classes, which belongs to the instrument-fill task")
 	}
 }
+
+// There is no `instrumental` field on /release_task, and the request builder
+// drops unknown keys without complaining — so a client that invents one gets a
+// vocal track and no error. The only expression with training behind it is the
+// pair the project's own pipeline writes.
+func TestInstrumentalIsSaidTheWayTheModelWasTrained(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	a := NewACEStep(srv.URL, "", nil)
+	res, err := a.Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15,
+		Lyrics: "[verse]\nwords the user typed", Instrumental: true,
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res.Audio.Close()
+
+	if f.lastInput["lyrics"] != "[Instrumental]" {
+		t.Errorf("lyrics = %v, want the literal [Instrumental]", f.lastInput["lyrics"])
+	}
+	if f.lastInput["vocal_language"] != "unknown" {
+		t.Errorf("vocal_language = %v, want unknown", f.lastInput["vocal_language"])
+	}
+	if _, invented := f.lastInput["instrumental"]; invented {
+		t.Error("sent an `instrumental` field, which /release_task does not have — " +
+			"the builder drops it silently and the take comes back sung")
+	}
+	if f.lastInput["lyrics"] == "[inst]" {
+		t.Error("[inst] is a different token sequence and appears in no training code")
+	}
+}
+
+func TestAVocalLanguageReachesTheModelUntouched(t *testing.T) {
+	f := &fakeACEStep{models: []string{"acestep-v15-turbo"}}
+	srv := f.server(t)
+	defer srv.Close()
+
+	res, err := NewACEStep(srv.URL, "", nil).Generate(context.Background(), Request{
+		Prompt: "warm pad", DurationSec: 15, Lyrics: "[verse]\n…", VocalLanguage: "yue",
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	defer res.Audio.Close()
+
+	if f.lastInput["vocal_language"] != "yue" {
+		t.Errorf("vocal_language = %v", f.lastInput["vocal_language"])
+	}
+	// Cantonese and Mandarin are separate entries upstream and separate
+	// languages; collapsing them would sing the wrong one.
+	if f.lastInput["vocal_language"] == "zh" {
+		t.Error("yue was collapsed to zh")
+	}
+}
+
+// ACE-Step fills every meta it could not determine with the literal "N/A".
+// Recording that as a detected value turned "the model did not say" into a
+// fact: the library row printed N/A where the key goes, and "ask for these
+// next time" offered to send key_scale="N/A" back.
+func TestAReportedNonAnswerIsNotRecordedAsAFact(t *testing.T) {
+	for _, unknown := range []string{"N/A", "n/a", "  N/A  ", ""} {
+		got := map[string]any{}
+		putIfSet(got, "keyScale", unknown)
+		if len(got) != 0 {
+			t.Errorf("%q was recorded as a detected key: %v", unknown, got)
+		}
+	}
+	real := map[string]any{}
+	putIfSet(real, "keyScale", "E minor")
+	putIfSet(real, "bpm", 128)
+	if real["keyScale"] != "E minor" || real["bpm"] != 128 {
+		t.Errorf("a real answer was dropped: %v", real)
+	}
+}
+
+func TestOnlyLanguagesTheModelKnowsAreAccepted(t *testing.T) {
+	for _, ok := range []string{"", "en", "JA", " yue ", "zh", "unknown"} {
+		if !ValidVocalLanguage(ok) {
+			t.Errorf("%q was refused", ok)
+		}
+	}
+	for _, bad := range []string{"english", "en-US", "cantonese", "xx", "en "} {
+		if bad == "en " {
+			continue // trimmed, so it is fine
+		}
+		if ValidVocalLanguage(bad) {
+			t.Errorf("%q was accepted — upstream does not validate, so this is the only gate", bad)
+		}
+	}
+}
