@@ -2,9 +2,9 @@
 # The result is tens of megabytes — the whole reason the control plane is Go
 # and not Python.
 #
-# Build context is the repository root, not apps/api, so the shipped presets
-# can be copied in. They stay files on disk rather than being embedded: an
-# operator must be able to add their own by mounting over the directory,
+# Build context is the repository root, not apps/api, so the shipped presets and
+# styles can be copied in. They stay files on disk rather than being embedded:
+# an operator must be able to add their own by mounting over the directory,
 # without rebuilding anything.
 FROM golang:1.26-alpine AS build
 
@@ -37,8 +37,10 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/lyra-api /lyra-api
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 COPY --chown=nonroot:nonroot presets /presets
+COPY --chown=nonroot:nonroot styles /styles
 
-ENV LYRA_PRESETS_DIR=/presets
+ENV LYRA_PRESETS_DIR=/presets \
+    LYRA_STYLES_DIR=/styles
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/lyra-api"]

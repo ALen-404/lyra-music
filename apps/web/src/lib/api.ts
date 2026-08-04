@@ -172,6 +172,29 @@ export function takesStrength(task: Task): boolean {
   return task === "repaint" || task === "cover";
 }
 
+/**
+ * One phrase you can add to a prompt with a click.
+ *
+ * `phrase` is what joins the prompt when it differs from what the chip says —
+ * "1980s" is a good chip and a poor prompt.
+ */
+export interface Style {
+  label: string;
+  phrase?: string;
+}
+
+export interface StyleGroup {
+  id: string;
+  label: string;
+  order?: number;
+  styles: Style[];
+}
+
+/** What a chip actually contributes to the prompt. */
+export const styleText = (s: Style) => (s.phrase?.trim() || s.label.trim());
+
+export const getStyles = () => request<StyleGroup[]>("/api/styles");
+
 export interface Preset {
   id: string;
   label: string;

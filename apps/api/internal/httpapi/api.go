@@ -51,6 +51,8 @@ type API struct {
 	Origins  []string
 	// Presets are starting points loaded from disk at boot.
 	Presets []presets.Preset
+	// Styles are the clickable prompt vocabulary, also from disk.
+	Styles []presets.StyleGroup
 	// AccessPassword, when non-empty, gates every route behind a shared secret.
 	AccessPassword string
 }
@@ -67,6 +69,7 @@ func (a *API) Router() http.Handler {
 		r.Get("/providers/{name}/check", a.checkProvider)
 		r.Get("/usage", a.usage)
 		r.Get("/presets", a.listPresets)
+		r.Get("/styles", a.listStyles)
 		r.Get("/library", a.library)
 		r.Post("/export", a.export)
 
@@ -399,6 +402,14 @@ func (a *API) listPresets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a.Presets)
+}
+
+func (a *API) listStyles(w http.ResponseWriter, r *http.Request) {
+	if a.Styles == nil {
+		writeJSON(w, http.StatusOK, []presets.StyleGroup{})
+		return
+	}
+	writeJSON(w, http.StatusOK, a.Styles)
 }
 
 // usage reports spend so far this month against the operator's own provider

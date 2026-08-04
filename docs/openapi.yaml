@@ -155,6 +155,22 @@ paths:
                   error: { type: string }
                   hint: { type: string }
 
+  /api/styles:
+    get:
+      summary: The clickable prompt vocabulary
+      description: |
+        Grouped phrases the create form offers under the prompt. A preset
+        replaces the prompt; a style adds one phrase to it. Always an array —
+        an instance with no styles directory returns `[]` rather than 404.
+      responses:
+        '200':
+          description: Groups, ordered
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StyleGroup' }
+
   /api/presets:
     get:
       tags: [server]
@@ -571,6 +587,28 @@ components:
       description: |
         What a run was asked to do. Everything but `generate` acts on another
         take's audio and requires `sourceId`; `repaint` also requires a range.
+
+    StyleGroup:
+      type: object
+      description: |
+        One heading in the prompt palette. Loaded from LYRA_STYLES_DIR at boot,
+        one JSON file per group, so adding a genre needs no rebuild.
+      properties:
+        id: { type: string }
+        label: { type: string }
+        order: { type: integer }
+        styles:
+          type: array
+          items: { $ref: '#/components/schemas/Style' }
+
+    Style:
+      type: object
+      description: |
+        One clickable phrase. `phrase` is what joins the prompt when it differs
+        from what the chip says — "1980s" is a good chip and a poor prompt.
+      properties:
+        label: { type: string }
+        phrase: { type: string }
 
     Preset:
       type: object

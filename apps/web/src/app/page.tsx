@@ -9,6 +9,7 @@ import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
 import { firstRunSeen } from "@/lib/firstRun";
 import { Import } from "@/components/Import";
+import { Styles } from "@/components/Styles";
 import { Sig } from "@/components/Sig";
 import { Suspense } from "react";
 import { ago } from "@/components/TakeRow";
@@ -30,7 +31,7 @@ export default function CreatePage() {
 function Create() {
   const router = useRouter();
   const params = useSearchParams();
-  const { catalog, presets, runs, loading, error, queue, takeById, fetchTake } = useStore();
+  const { catalog, presets, styles, runs, loading, error, queue, takeById, fetchTake } = useStore();
   const { setQueue } = usePlayer();
 
   const [prompt, setPrompt] = useState("");
@@ -282,6 +283,12 @@ function Create() {
           placeholder="Describe the music you want…"
           className="field-sizing-content w-full resize-none select-text bg-transparent px-5 pt-5 pb-2 text-[1.1875rem] leading-[1.4] tracking-[-0.02em] outline-none placeholder:text-ink3"
         />
+
+        {/* The vocabulary, under the field it feeds. A preset replaces the
+            prompt; these add one phrase and leave the rest alone. */}
+        <div className="px-5 pb-1">
+          <Styles groups={styles} prompt={prompt} onPrompt={setPrompt} />
+        </div>
 
         {model?.supportsLyrics && (
           <div className="mt-1 px-5">

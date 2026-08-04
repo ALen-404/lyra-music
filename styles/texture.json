@@ -1,0 +1,17 @@
+{
+  "id": "texture",
+  "label": "Texture and era",
+  "order": 4,
+  "styles": [
+    { "label": "Vinyl crackle", "phrase": "soft vinyl crackle" },
+    { "label": "Tape saturation", "phrase": "warm tape saturation" },
+    { "label": "Lush reverb", "phrase": "lush cavernous reverb" },
+    { "label": "Bone dry", "phrase": "dry close-miked, almost no reverb" },
+    { "label": "Wide stereo", "phrase": "wide stereo field" },
+    { "label": "Lo-fi", "phrase": "lo-fi, band-limited, slightly degraded" },
+    { "label": "1960s", "phrase": "1960s recording, mono-leaning, live room" },
+    { "label": "1980s", "phrase": "1980s production, gated reverb, chorused" },
+    { "label": "1990s", "phrase": "1990s production, sampled and looped" },
+    { "label": "Modern", "phrase": "modern production, loud and clean" }
+  ]
+}

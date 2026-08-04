@@ -134,10 +134,17 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("presets loaded", "count", len(starters), "dir", cfg.PresetsDir)
 
+	palette, styleProblems := presets.LoadStyles(cfg.StylesDir)
+	for _, err := range styleProblems {
+		log.Warn("style file skipped", "err", err)
+	}
+	log.Info("styles loaded", "groups", len(palette), "dir", cfg.StylesDir)
+
 	api := &httpapi.API{
 		Store: st, Storage: blobs, Registry: registry, Hub: hub,
 		Log: log, Origins: cfg.CORSOrigins, AccessPassword: cfg.AccessPassword,
 		Presets: starters,
+		Styles:  palette,
 	}
 	if cfg.AccessPassword == "" && cfg.Loopback() {
 		log.Info("no access password set; listening on loopback only")
