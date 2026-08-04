@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Play, X } from "lucide-react";
+import { Play, SlidersHorizontal, X } from "lucide-react";
 import {
   modelHonours,
   takesStrength,
@@ -56,6 +56,17 @@ function describe(task: Task, v: number): string {
   return "barely holds on to the original";
 }
 
+/**
+ * Ready-made spans, for when the part you mean has a name rather than a
+ * timecode. Each returns null when the track is too short for it to mean
+ * anything — the "middle" of a six-second take is not a section.
+ */
+const SPANS: { label: string; of: (len: number) => [number, number] | null }[] = [
+  { label: "The opening", of: (l) => (l >= 6 ? [0, Math.min(10, l / 3)] : null) },
+  { label: "The middle", of: (l) => (l >= 15 ? [l / 2 - l / 6, l / 2 + l / 6] : null) },
+  { label: "The ending", of: (l) => (l >= 6 ? [Math.max(0, l - Math.min(10, l / 3)), l] : null) },
+];
+
 export interface RepairRequest {
   prompt: string;
   avoid?: string;
@@ -105,6 +116,10 @@ export function Repair({
   const [prompt, setPrompt] = useState(original);
   const [avoid, setAvoid] = useState(take.avoid ?? "");
   const [strength, setStrength] = useState(OPENS_AT[task] ?? 0.5);
+  // The number is not the question. It opens closed, under a sentence that
+  // already says what will happen, and is there for the second attempt — when
+  // you have heard the first and know it went too far.
+  const [fine, setFine] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const ids = useId();
 
@@ -119,6 +134,7 @@ export function Repair({
     setPrompt(original);
     setAvoid(take.avoid ?? "");
     setStrength(OPENS_AT[task] ?? 0.5);
+    setFine(false);
   }, [task, original, take.avoid]);
 
   // Escape abandons. Cmd/Ctrl+Enter commits from anywhere inside, including
@@ -198,7 +214,7 @@ export function Repair({
       </div>
 
       <label htmlFor={`${ids}-prompt`} className="label mt-4 block">
-        what it should be
+        What should be different?
       </label>
       <textarea
         id={`${ids}-prompt`} value={prompt} rows={2}
@@ -206,10 +222,10 @@ export function Repair({
         placeholder={original || "describe what you want"}
         className="field mt-1.5 resize-y leading-relaxed"
       />
-      <p className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[0.65rem] text-ink3">
+      <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[0.6875rem] text-ink3">
         {changed ? (
           <>
-            <span className="text-accent">changed</span>
+            <span className="text-accent">Changed</span>
             <button
               type="button" onClick={() => setPrompt(original)}
               className="underline underline-offset-2 hover:text-ink2"
@@ -218,14 +234,14 @@ export function Repair({
             </button>
           </>
         ) : (
-          <span>the words this take was made with</span>
+          <span>These are the words it was made with — edit them.</span>
         )}
       </p>
 
       {wantsAvoid && (
         <>
           <label htmlFor={`${ids}-avoid`} className="label mt-4 block">
-            what to keep out
+            Anything to keep out?
           </label>
           <input
             id={`${ids}-avoid`} value={avoid}
@@ -238,13 +254,13 @@ export function Repair({
 
       {needsRange && (
         <>
-          <span className="label mt-4 block">which part</span>
+          <span className="label mt-4 block">Which part</span>
           {range ? (
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="tnum font-mono text-[0.8125rem] text-ink">
                 {clock(range[0])} – {clock(range[1])}
               </span>
-              <span className="tnum font-mono text-[0.65rem] text-ink3">
+              <span className="tnum text-[0.6875rem] text-ink3">
                 {(range[1] - range[0]).toFixed(1)}s
               </span>
               {/*
@@ -258,11 +274,11 @@ export function Repair({
                   ["start", 0], ["end", 1],
                 ] as const).map(([which, i]) => (
                   <span key={which} className="flex items-center gap-1">
-                    <span className="font-mono text-[0.65rem] text-ink3">{which}</span>
+                    <span className="text-[0.6875rem] text-ink3">{which}</span>
                     {([-0.1, 0.1] as const).map((by) => (
                       <button
                         key={by} type="button"
-                        className="btn btn-sm px-1.5 py-0.5 font-mono text-[0.65rem]"
+                        className="btn btn-sm px-1.5 py-0.5 text-[0.6875rem]"
                         title={`${by < 0 ? "earlier" : "later"} by 0.1s`}
                         onClick={() => {
                           const next: [number, number] = [range[0], range[1]];
@@ -285,44 +301,78 @@ export function Repair({
               <button
                 type="button"
                 onClick={() => onRange(null)}
-                className="font-mono text-[0.65rem] text-ink3 underline underline-offset-2 hover:text-ink2"
+                className="text-[0.6875rem] text-ink3 underline underline-offset-2 hover:text-ink2"
               >
                 pick again
               </button>
             </div>
           ) : (
-            <p className="mt-1.5 text-[0.78125rem] text-ink3">
-              Drag across the waveform above.
-            </p>
+            <div className="mt-1.5">
+              <p className="text-[0.78125rem] text-ink3">
+                Drag across the waveform above, or start from one of these:
+              </p>
+              {/*
+                * A drag is a bad way to say "the intro". These are — and they
+                * are still exact, because each one lands a real span you can
+                * then nudge a tenth of a second at a time.
+                */}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {SPANS.map((sp) => {
+                  const picked = sp.of(length);
+                  if (!picked) return null;
+                  return (
+                    <button
+                      key={sp.label} type="button" className="chip"
+                      onClick={() => onRange(picked)}
+                    >
+                      {sp.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </>
       )}
 
       {wantsStrength && (
-        <>
-          <label htmlFor={`${ids}-strength`} className="label mt-4 block">
-            how far from the original
-          </label>
-          <div className="mt-2 flex items-center gap-3">
-            <input
-              id={`${ids}-strength`} type="range" min={0} max={1} step={0.05}
-              value={strength}
-              onChange={(e) => setStrength(Number(e.target.value))}
-              className="dial min-w-0 flex-1"
-              aria-describedby={`${ids}-strength-says`}
-            />
-            <span className="tnum w-9 shrink-0 text-right font-mono text-[0.65rem] text-ink3">
-              {strength.toFixed(2)}
-            </span>
+        <div className="mt-4">
+          {/* The sentence is the control; the number is for the second attempt. */}
+          <button
+            type="button" onClick={() => setFine((v) => !v)}
+            aria-pressed={fine} aria-expanded={fine}
+            className="flex flex-wrap items-center gap-2 text-left text-[0.78125rem] text-ink3 hover:text-ink2"
+          >
+            <SlidersHorizontal size={13} className="shrink-0" />
+            <span className="text-ink2">{describe(task, strength)}</span>
+            <span>— adjust</span>
+          </button>
+
+          <div className="reveal" data-open={fine}>
+            <div>
+              <div className="pt-3">
+                <label htmlFor={`${ids}-strength`} className="label block">
+                  How far from the original
+                </label>
+                <div className="mt-2 flex items-center gap-3">
+                  <input
+                    id={`${ids}-strength`} type="range" min={0} max={1} step={0.05}
+                    value={strength}
+                    onChange={(e) => setStrength(Number(e.target.value))}
+                    className="dial min-w-0 flex-1"
+                  />
+                  <span className="tnum w-9 shrink-0 text-right font-mono text-[0.6875rem] text-ink3">
+                    {strength.toFixed(2)}
+                  </span>
+                </div>
+                <div className="mt-1 flex justify-between text-[0.6875rem] text-ink3">
+                  <span>As it was</span>
+                  <span>Somewhere else entirely</span>
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="mt-1 flex justify-between font-mono text-[0.65rem] text-ink3">
-            <span>as it was</span>
-            <span>somewhere else entirely</span>
-          </div>
-          <p id={`${ids}-strength-says`} className="mt-1.5 text-[0.78125rem] text-ink2">
-            {describe(task, strength)}
-          </p>
-        </>
+        </div>
       )}
 
       <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--hairline)] pt-4">
@@ -333,8 +383,8 @@ export function Repair({
           {consequence}
         </p>
       </div>
-      <p className="mt-2 font-mono text-[0.65rem] text-ink3">
-        runs on {runsOn} · ⌘⏎ to queue · esc to leave it alone
+      <p className="mt-2 text-[0.6875rem] text-ink3">
+        {runsOn} will perform it · ⌘⏎ to start · esc to leave it alone
       </p>
     </form>
   );

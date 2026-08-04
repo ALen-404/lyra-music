@@ -50,7 +50,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
     const nav: Command[] = [
       { id: "n:create", label: "Create", icon: <Sparkles size={15} />, group: "Go", run: go("/") },
       { id: "n:library", label: "Library", icon: <Library size={15} />, group: "Go", run: go("/library") },
-      { id: "n:lineage", label: "Lineage", icon: <GitBranch size={15} />, group: "Go", run: go("/lineage") },
+      { id: "n:history", label: "History", icon: <GitBranch size={15} />, group: "Go", run: go("/history") },
       { id: "n:settings", label: "Settings", icon: <Settings size={15} />, group: "Go", run: go("/settings") },
     ];
 
@@ -209,7 +209,7 @@ export function Shortcuts({ open, onClose }: { open: boolean; onClose: () => voi
         onClick={(e) => e.stopPropagation()}
         className="w-[min(460px,92vw)] rounded-5 border border-[var(--hairline-2)] bg-s2 px-6 py-5"
       >
-        <p className="label">keyboard</p>
+        <p className="label">Keyboard</p>
         <dl className="mt-3">
           {SHORTCUTS.map(([key, what]) => (
             <div key={key} className="flex items-center justify-between gap-4 border-b border-[var(--hairline)] py-2 text-[0.8125rem] text-ink2 last:border-0">

@@ -122,7 +122,7 @@ export default function ConnectPage() {
               <p className="text-[0.78125rem] leading-relaxed text-ink2">{option.note}</p>
               {option.env && (
                 <>
-                  <p className="label mt-3.5">add to your .env, then restart</p>
+                  <p className="label mt-3.5">Add to your .env, then restart</p>
                   <div className="mt-1.5 flex items-center gap-2">
                     <code className="pick min-w-0 flex-1 overflow-x-auto rounded-2 bg-s0 px-2.5 py-2 font-mono text-[0.71875rem] whitespace-pre text-ink2">
                       {option.env}
@@ -190,7 +190,7 @@ export default function ConnectPage() {
                   <span className="text-ink2">
                     {result.hint ??
                       (configured
-                        ? "The provider is registered but did not answer."
+                        ? "The engine is registered but did not answer."
                         : "Lyra has not registered this provider at all — the variable is missing or empty, and the server reads it once at boot.")}
                   </span>
                 </span>

@@ -55,7 +55,7 @@ export default function SettingsPage() {
         and tells you whether it works.
       </p>
 
-      <div className="sec"><span className="label">models</span></div>
+      <div className="sec"><span className="label">Engines</span></div>
       <div className="flex flex-col gap-2">
         {catalog.length === 0 && (
           <p className="text-[0.8125rem] text-ink3">
@@ -85,7 +85,7 @@ export default function SettingsPage() {
 
               {state && state !== "checking" && !state.ok && (
                 <div className="fail mt-3">
-                  <p className="text-[0.78125rem] text-ink2">{state.hint ?? "This provider did not answer."}</p>
+                  <p className="text-[0.78125rem] text-ink2">{state.hint ?? "This engine did not answer."}</p>
                   {state.error && <code className="pick">{state.error}</code>}
                 </div>
               )}
@@ -115,7 +115,7 @@ export default function SettingsPage() {
         })}
       </div>
 
-      <div className="sec"><span className="label">storage</span></div>
+      <div className="sec"><span className="label">Storage</span></div>
       <div className="panel flex flex-wrap items-center gap-4">
         <dl className="kv flex-1" style={{ gridTemplateColumns: "92px 1fr" }}>
           <dt>takes</dt><dd>{library?.takes ?? "—"}</dd>
@@ -135,18 +135,18 @@ export default function SettingsPage() {
           onClick={() => {
             if (!library) return;
             const going = library.prunable;
-            if (window.confirm(`Delete ${going} unkept takes and their audio? This cannot be undone.`)) {
+            if (window.confirm(`Delete ${going} tracks you have not kept, and their audio? This cannot be undone.`)) {
               void prune()
-                .then(() => toast.ok(`Deleted ${going} unkept take${going === 1 ? "" : "s"}.`))
+                .then(() => toast.ok(`Deleted ${going} track${going === 1 ? "" : "s"}.`))
                 .catch((err) => toast.bad(err instanceof Error ? err.message : "delete failed"));
             }
           }}
         >
-          Prune {library?.prunable ?? 0} unkept
+          Clean up {library?.prunable ?? 0} unkept
         </button>
       </div>
 
-      <div className="sec"><span className="label">motion</span></div>
+      <div className="sec"><span className="label">Motion</span></div>
       <div className="panel flex flex-wrap items-center justify-between gap-4">
         <p className="max-w-prose text-[0.78125rem] leading-relaxed text-ink3">
           Reduced keeps progress, the playhead and focus at full fidelity and
@@ -167,7 +167,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div className="sec"><span className="label">access</span></div>
+      <div className="sec"><span className="label">Access</span></div>
       <div className="panel">
         <p className="text-[0.8125rem] text-ink2">
           {session?.required

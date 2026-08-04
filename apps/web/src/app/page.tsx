@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, Minus, Plus, Sparkles } from "lucide-react";
+import { ArrowRight, Minus, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
 import { estimateLyricsSeconds, recipeOf, type Preset } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
@@ -40,6 +40,7 @@ function Create() {
   const [duration, setDuration] = useState(15);
   const [count, setCount] = useState(2);
   const [busy, setBusy] = useState(false);
+  const [tuning, setTuning] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // Provider knobs carried over from a take, so "change one field" does not
   // silently drop the tempo and key it was generated at.
@@ -99,6 +100,16 @@ function Create() {
     if (model?.maxSec && duration > model.maxSec) setDuration(model.maxSec);
   }, [model, duration]);
 
+  // Flattened once so the picker and the "is there even a choice" test read
+  // the same list rather than each walking the catalogue their own way.
+  const engines = useMemo(
+    () =>
+      catalog.flatMap((entry) =>
+        entry.models.map((m) => ({ value: `${entry.provider}:${m.id}`, label: m.label })),
+      ),
+    [catalog],
+  );
+
   // Lyrics that outrun the take get truncated by the model, which is much
   // easier to explain here than after the fact.
   const lyricsWarning = useMemo(() => {
@@ -149,9 +160,9 @@ function Create() {
       // Straight to the run. What happens next is the thing worth watching,
       // and it has a URL you can send someone.
       const run = created[0]?.batchId ?? created[0]?.id;
-      if (run) router.push(`/runs/${run}`);
+      if (run) router.push(`/sessions/${run}`);
     } catch (err) {
-      setFailure(err instanceof Error ? err.message : "could not queue this run");
+      setFailure(err instanceof Error ? err.message : "could not start this");
     } finally {
       setBusy(false);
     }
@@ -213,12 +224,13 @@ function Create() {
           <div className="mt-3 flex flex-wrap items-center gap-2.5 rounded-3 border border-[var(--hairline)] bg-s1 px-3 py-2 text-[0.78125rem] text-ink2">
             <Sig seed={takeById(from)?.seed} from={from} size={22} />
             <span>
-              Starting from a take you already have — change what you want and
+              Starting from a track you already have — change what you want and
               generate.
             </span>
             {carried && (
-              <span className="font-mono text-[0.65rem] text-ink3">
-                carrying {Object.entries(carried).map(([k, v]) => `${k} ${v}`).join(" · ")}
+              <span className="text-[0.6875rem] text-ink3">
+                keeping its {Object.keys(carried).length} setting
+                {Object.keys(carried).length === 1 ? "" : "s"}
               </span>
             )}
             <Link href={`/takes/${from}`} className="text-ink3 underline underline-offset-2 hover:text-ink2">
@@ -243,7 +255,7 @@ function Create() {
 
         {presets.length > 0 && (
           <div className="mt-[22px] mb-3.5 flex flex-wrap items-center justify-center gap-1.5">
-            <span className="label mr-1">start from</span>
+            <span className="label mr-1">Start from</span>
             {presets.map((p) => (
               <button
                 key={p.id} type="button" onClick={() => apply(p)}
@@ -267,7 +279,7 @@ function Create() {
           onChange={(e) => setPrompt(e.target.value)}
           rows={3}
           aria-label="Prompt"
-          placeholder="Describe the style, instruments, and mood…"
+          placeholder="Describe the music you want…"
           className="field-sizing-content w-full resize-none select-text bg-transparent px-5 pt-5 pb-2 text-[1.1875rem] leading-[1.4] tracking-[-0.02em] outline-none placeholder:text-ink3"
         />
 
@@ -282,81 +294,107 @@ function Create() {
                 <textarea
                   value={lyrics} onChange={(e) => setLyrics(e.target.value)}
                   rows={5} aria-label="Lyrics" placeholder={"[verse]\n…"}
-                  className="field mt-2 resize-y font-mono text-[0.78125rem] leading-relaxed"
+                  className="field mt-2 resize-y text-[0.8125rem] leading-relaxed"
                 />
                 {lyricsWarning && (
-                  <p className="mt-1.5 font-mono text-[0.71875rem] text-warn">{lyricsWarning}</p>
+                  <p className="mt-1.5 text-[0.75rem] text-warn">{lyricsWarning}</p>
                 )}
               </div>
             </div>
           </div>
         )}
 
-        <div className="mt-4 flex flex-wrap items-end gap-x-[26px] gap-y-5 border-t border-[var(--hairline)] px-5 pt-4">
-          <label className="min-w-[210px] flex-1">
-            <span className="label mb-[7px] block">model</span>
-            <span className="select">
-            <select
-              value={selected} onChange={(e) => setSelected(e.target.value)}
-              disabled={catalog.length === 0} className="field"
-            >
-              {catalog.map((entry) =>
-                entry.models.map((m) => (
-                  <option key={`${entry.provider}:${m.id}`} value={`${entry.provider}:${m.id}`}>
-                    {m.label} — {entry.provider}
-                  </option>
-                )),
-              )}
-            </select>
-            </span>
-          </label>
-
-          <label className="min-w-[170px] flex-1">
-            <span className="label mb-[7px] flex items-baseline justify-between">
-              length
-              <span className="tnum font-mono text-ink2 normal-case tracking-normal">{duration}s</span>
-            </span>
-            <input
-              type="range" min={5} max={model?.maxSec ?? 30} step={5} value={duration}
-              onChange={(e) => setDuration(Number(e.target.value))}
-              className="dial w-full"
-            />
-          </label>
-
+        {/*
+          * Length, how many, and which engine, behind one control.
+          *
+          * They used to be three permanently open controls sitting between the
+          * prompt and the button — and the first of them was a dropdown reading
+          * "Mock (offline sine chord) — mock", which is the single loudest way
+          * an interface can announce it was built for the person who wrote it.
+          * Nothing is gone; the shape is now the one every tool in this field
+          * converged on independently, because it is the one that matches how
+          * people actually work: say the thing, then adjust it if you care.
+          */}
+        <div className="reveal" data-open={tuning}>
           <div>
-            <span className="label mb-[7px] block">takes</span>
-            <div className="flex overflow-hidden rounded-3 border border-[var(--hairline)]">
-              {COUNTS.map((n) => (
-                <button
-                  key={n} type="button" onClick={() => setCount(n)} aria-pressed={count === n}
-                  className={`w-[38px] py-1.5 font-mono text-[0.78125rem] transition-colors duration-[var(--m-1)] ease-[var(--ease-out)] ${
-                    count === n ? "bg-s3 text-ink" : "text-ink3 hover:bg-s2 hover:text-ink2"
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-end gap-x-[26px] gap-y-5 border-t border-[var(--hairline)] px-5 py-4">
+              {/* One engine is not a choice, and the rail already says which
+                  one is answering. A select with a single option is furniture. */}
+              {engines.length > 1 && (
+                <label className="min-w-[210px] flex-1">
+                  <span className="label mb-[7px] block">Engine</span>
+                  <span className="select">
+                    <select
+                      value={selected} onChange={(e) => setSelected(e.target.value)}
+                      className="field"
+                    >
+                      {engines.map((e) => (
+                        <option key={e.value} value={e.value}>{e.label}</option>
+                      ))}
+                    </select>
+                  </span>
+                </label>
+              )}
+
+              <label className="min-w-[170px] flex-1">
+                <span className="label mb-[7px] flex items-baseline justify-between">
+                  How long
+                  <span className="tnum text-ink2">{duration}s</span>
+                </span>
+                <input
+                  type="range" min={5} max={model?.maxSec ?? 30} step={5} value={duration}
+                  onChange={(e) => setDuration(Number(e.target.value))}
+                  className="dial w-full"
+                />
+              </label>
+
+              <div>
+                <span className="label mb-[7px] block">How many</span>
+                <div className="flex overflow-hidden rounded-4 border border-[var(--hairline)]">
+                  {COUNTS.map((n) => (
+                    <button
+                      key={n} type="button" onClick={() => setCount(n)} aria-pressed={count === n}
+                      className={`tnum w-[38px] py-1.5 text-[0.8125rem] transition-colors duration-[var(--m-1)] ease-[var(--ease-out)] ${
+                        count === n ? "bg-s3 text-ink" : "text-ink3 hover:bg-s2 hover:text-ink2"
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
         {failure && (
           <p className="fail mx-5 mt-4 text-[0.8125rem] text-ink2">
-            Could not queue this run.<code>{failure}</code>
+            Could not start this.<code>{failure}</code>
           </p>
         )}
 
         {/* Said before the click, not discovered after. A price we do not know
             is reported as unknown rather than guessed at or shown as free. */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3.5 px-5 pb-5">
-          <p className="tnum font-mono text-[0.75rem] text-ink3">
-            {count} take{count > 1 ? "s" : ""}
-            {model?.costPerRunUsd
-              ? <> × ${model.costPerRunUsd.toFixed(3)} = <span className="text-ink2">${(model.costPerRunUsd * count).toFixed(3)}</span> on your {model.provider} key</>
-              : model?.costPerRunUsd === 0
-                ? <> · free · runs on your machine</>
-                : <> · cost unknown for this model</>}
-          </p>
+        <div className={`flex flex-wrap items-center justify-between gap-3.5 px-5 pb-5 ${tuning ? "pt-1" : "border-t border-[var(--hairline)] pt-4"}`}>
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <button
+              type="button" onClick={() => setTuning((v) => !v)}
+              aria-pressed={tuning} aria-expanded={tuning}
+              title="Length, how many, and which engine"
+              className="icon-btn shrink-0"
+            >
+              <SlidersHorizontal size={15} />
+              <span className="sr-only">Adjust length, how many, and which engine</span>
+            </button>
+            <p className="tnum text-[0.78125rem] text-ink3">
+              {count} take{count > 1 ? "s" : ""} · {duration}s
+              {model?.costPerRunUsd
+                ? <> · <span className="text-ink2">${(model.costPerRunUsd * count).toFixed(3)}</span> on your {model.provider} key</>
+                : model?.costPerRunUsd === 0
+                  ? <> · free, on your own machine</>
+                  : <> · price unknown for this engine</>}
+            </p>
+          </div>
           <button
             type="button" onClick={() => void generate()}
             disabled={busy || !model || !prompt.trim()}
@@ -372,35 +410,35 @@ function Create() {
         {/* The other way in. Someone whose audio already exists should not
             have to describe it into being first. */}
         <div className="sec">
-          <span className="label">or start from audio you have</span>
+          <span className="label">Or start from audio you already have</span>
           <Import className="ml-auto w-auto" />
         </div>
 
         <div className="sec">
-          <span className="label">last run</span>
-          <Link href="/library" className="font-mono text-[0.65rem] text-ink3 hover:text-ink2">
-            all takes →
+          <span className="label">Your last session</span>
+          <Link href="/library" className="text-[0.6875rem] text-ink3 hover:text-ink2">
+            All your tracks →
           </Link>
         </div>
 
         {last ? (
           <Link
-            href={`/runs/${last.id}`}
+            href={`/sessions/${last.id}`}
             className="row"
             style={{ gridTemplateColumns: "40px 1fr auto" }}
           >
             <Sig seed={last.takes[0]?.seed} from={last.takes[0]?.id} size={40} />
             <span className="min-w-0">
               <span className="block truncate text-[0.8125rem]">{last.prompt}</span>
-              <span className="mt-px block font-mono text-[0.65rem] text-ink3">
-                {last.provider} · {last.takes.length} take{last.takes.length > 1 ? "s" : ""} · {ago(last.createdAt)}
+              <span className="mt-px block text-[0.6875rem] text-ink3">
+                {last.takes.length} take{last.takes.length > 1 ? "s" : ""} · {ago(last.createdAt)}
               </span>
             </span>
             <ArrowRight size={15} className="text-ink3" />
           </Link>
         ) : (
           <p className="px-2.5 py-3 text-[0.8125rem] text-ink3">
-            {loading ? "Loading…" : "Nothing generated yet. Press Generate — it works with no API key."}
+            {loading ? "Loading…" : "Nothing here yet. Press Generate — it works with no API key."}
           </p>
         )}
       </div>

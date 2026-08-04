@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { Download, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
-import { audioUrl } from "@/lib/api";
+import { audioUrl, subtitleOf, titleOf } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { signature } from "@/lib/signature";
 
@@ -71,14 +71,14 @@ export function Transport() {
                  className={`size-10 shrink-0 rounded-3 ${playing ? "shadow-[0_0_16px_rgba(124,92,255,0.35)]" : ""}`} />
           )}
           <div className="min-w-0">
-            <p className="truncate text-[0.8125rem] leading-tight">{current.prompt}</p>
-            <p className="mt-px hidden truncate font-mono text-[0.65rem] text-ink3 sm:block">
-              seed {current.seed ?? "—"} · {current.model}
+            <p className="truncate text-[0.8125rem] leading-tight">{titleOf(current)}</p>
+            <p className="mt-px hidden truncate text-[0.6875rem] text-ink3 sm:block">
+              {subtitleOf(current)}
             </p>
           </div>
         </div>
 
-        <span className="tnum hidden shrink-0 font-mono text-[0.65rem] text-ink3 sm:inline">
+        <span className="tnum hidden shrink-0 font-mono text-[0.6875rem] text-ink3 sm:inline">
           {clock(time)} <span className="text-ink3/50">/</span> {clock(total)}
         </span>
 

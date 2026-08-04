@@ -10,7 +10,7 @@ import { useStore } from "@/lib/store";
  * Without it, the store caught the failure into `error`, left `takes` empty,
  * and only the Create page ever read it — so Library rendered its fully
  * designed "Nothing here yet — every take you generate lands here with its
- * seed, its recipe...", Lineage said "No lineage yet", and Settings said "No
+ * seed, its recipe...", History said it had nothing to show, and Settings said "No
  * providers are registered". A self-hoster who had just restarted the stack had
  * every reason to conclude the volume was wiped.
  */

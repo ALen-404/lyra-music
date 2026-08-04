@@ -82,7 +82,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       if (e.key === "?") { e.preventDefault(); setSheet((v) => !v); return; }
       // "," was advertised beside Settings in the rail and mapped nowhere, so
       // pressing it read as the app dropping keystrokes.
-      const to = { c: "/", l: "/library", n: "/lineage", ",": "/settings" }[e.key.toLowerCase()];
+      const to = { c: "/", l: "/library", n: "/history", ",": "/settings" }[e.key.toLowerCase()];
       if (to) { e.preventDefault(); router.push(to); }
     };
     window.addEventListener("keydown", onKey);
