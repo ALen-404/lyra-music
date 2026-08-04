@@ -94,6 +94,10 @@ export interface Generation {
   strength?: number;
   /** What it was asked not to contain. */
   avoid?: string;
+  /** True when no singing was asked for. */
+  instrumental?: boolean;
+  /** The language the singing was asked for in, as a short code. */
+  vocalLanguage?: string;
   /** One sentence on what to do about `error`. Derived by the server on read. */
   errorHint?: string;
   createdAt: string;
@@ -192,6 +196,28 @@ export interface StyleGroup {
 
 /** What a chip actually contributes to the prompt. */
 export const styleText = (s: Style) => (s.phrase?.trim() || s.label.trim());
+
+/**
+ * The languages the model sings in, for a picker.
+ *
+ * Only the ones worth offering by name — the full list upstream is fifty codes
+ * long, most of which nobody will reach for, and a fifty-item dropdown above a
+ * prompt field is a worse control than a short one plus "leave it to the model".
+ */
+export const VOCAL_LANGUAGES: { code: string; label: string }[] = [
+  { code: "", label: "Whatever fits" },
+  { code: "en", label: "English" },
+  { code: "zh", label: "Mandarin" },
+  { code: "yue", label: "Cantonese" },
+  { code: "ja", label: "Japanese" },
+  { code: "ko", label: "Korean" },
+  { code: "es", label: "Spanish" },
+  { code: "fr", label: "French" },
+  { code: "de", label: "German" },
+  { code: "pt", label: "Portuguese" },
+  { code: "it", label: "Italian" },
+  { code: "ru", label: "Russian" },
+];
 
 export const getStyles = () => request<StyleGroup[]>("/api/styles");
 
@@ -558,6 +584,20 @@ export interface CreateGenerationInput {
   strength?: number;
   /** What the result should not contain. */
   avoid?: string;
+  /**
+   * Ask for no singing.
+   *
+   * A flag, not marker text in `lyrics` — how a backend says "no vocals" is
+   * its business, and putting its convention in the caller is how a client
+   * ends up shipping a marker the model was never trained on.
+   */
+  instrumental?: boolean;
+  /**
+   * What the singing should be in — "en", "ja", "yue". Omit to leave it to the
+   * model. An unrecognised code is refused rather than ignored, because
+   * upstream tokenises it verbatim and a typo just poisons the header.
+   */
+  vocalLanguage?: string;
 }
 
 /** Always returns an array — one entry per take, even when count is 1. */

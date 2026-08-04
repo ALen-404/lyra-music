@@ -177,8 +177,10 @@ func (w *Worker) process(parent context.Context, g *store.Generation) {
 		Task:  provider.Task(g.Task),
 		// Carried as a pointer the whole way down: nil is "leave the model's
 		// default alone" and 0 is "stay as close to the source as you can".
-		Strength: g.Strength,
-		Avoid:    g.Avoid,
+		Strength:      g.Strength,
+		Avoid:         g.Avoid,
+		Instrumental:  g.Instrumental,
+		VocalLanguage: g.VocalLanguage,
 	}
 
 	// A task that acts on audio is handed a lazy opener rather than a reader,

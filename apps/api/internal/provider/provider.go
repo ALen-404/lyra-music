@@ -83,6 +83,19 @@ type Request struct {
 
 	// Avoid is what the result should not contain. Empty means no opinion.
 	Avoid string `json:"avoid,omitempty"`
+
+	// Instrumental asks for no singing.
+	//
+	// A flag here rather than a convention about Lyrics, because how a backend
+	// expresses "no vocals" is the backend's business — ACE-Step wants the
+	// literal string "[Instrumental]" in the lyrics field paired with an
+	// "unknown" vocal language, which is the pair its own training data uses,
+	// and nothing about that belongs in a caller.
+	Instrumental bool `json:"instrumental,omitempty"`
+
+	// VocalLanguage is what the singing should be in, as a short code. Empty
+	// leaves it to the model. Meaningless when Instrumental is set.
+	VocalLanguage string `json:"vocalLanguage,omitempty"`
 }
 
 // Progress is emitted while a generation runs. Percent is best-effort: hosted

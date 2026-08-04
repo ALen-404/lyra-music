@@ -705,6 +705,23 @@ components:
           description: |
             What the result should not contain. Reaches ACE-Step as
             `lm_negative_prompt`.
+        instrumental:
+          type: boolean
+          description: |
+            Ask for no singing. A flag rather than marker text in `lyrics`:
+            how a backend expresses "no vocals" is the backend's business, and
+            a caller that writes the convention itself will eventually write
+            one the model was never trained on. ACE-Step receives the literal
+            `[Instrumental]` paired with an `unknown` vocal language, which is
+            what its own training data uses.
+        vocalLanguage:
+          type: string
+          description: |
+            What the singing should be in, as a short code — `en`, `ja`, `yue`.
+            Omit to leave it to the model. An unrecognised code is **refused**,
+            not ignored: upstream tokenises the value into the model's metadata
+            header verbatim and never validates it, so "english" would not
+            fail, it would just quietly poison the header.
 
     Generation:
       type: object
@@ -762,6 +779,8 @@ components:
             means the model's own default was left alone, which is not the same
             as 0.
         avoid: { type: string }
+        instrumental: { type: boolean }
+        vocalLanguage: { type: string }
         qualityRetries:
           type: integer
           description: Rolls spent because the audio failed its checks.
