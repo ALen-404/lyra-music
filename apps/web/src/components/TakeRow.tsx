@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Star } from "lucide-react";
-import { titleOf, type Generation } from "@/lib/api";
+import { subtitleOf, titleOf, type Generation } from "@/lib/api";
 import { usePlayer } from "@/lib/player";
 import { useStore } from "@/lib/store";
 import { useToast } from "@/components/shell/Toasts";
@@ -49,7 +49,6 @@ export function TakeRow({
   const ready = take.status === "succeeded";
   const failed = take.status === "failed";
   const stopped = take.status === "canceled";
-  const imported = take.provider === "import";
 
   return (
     <div
@@ -60,7 +59,7 @@ export function TakeRow({
       {/* The number is a position within a run. A take that is not in one has
           no position, so printing "1" beside every standalone row was noise
           that looked like information. */}
-      <span className={`text-center font-mono text-[0.6875rem] ${active ? "text-accent" : "text-ink3"}`}>
+      <span className={`tnum text-center text-[0.6875rem] ${active ? "text-accent" : "text-ink3"}`}>
         {active && playing ? (
           <span className="eq" aria-label="playing"><i /><i /><i /></span>
         ) : index !== undefined ? (
@@ -80,36 +79,25 @@ export function TakeRow({
       <span className="min-w-0">
         <Link
           href={`/takes/${take.id}`}
-          className={`block truncate text-[0.8125rem] before:absolute before:inset-0 before:z-0 before:content-[''] ${active ? "text-accent" : ""} ${
-            inRun && !take.name ? "font-mono text-[0.75rem] text-ink2" : ""
-          }`}
+          className={`block truncate text-[0.8125rem] before:absolute before:inset-0 before:z-0 before:content-[''] ${active ? "text-accent" : ""}`}
         >
-          {inRun && !take.name
-            ? `take ${(index ?? 0) + 1} · seed ${take.seed ?? "—"}`
-            : titleOf(take)}
+          {/* Inside a session every take shares the prompt exactly, so an
+              unnamed one leads with its position — "Take 2" is a thing a
+              person says, and it is what tells them apart. */}
+          {inRun && !take.name ? `Take ${(index ?? 0) + 1}` : titleOf(take)}
         </Link>
-        <span className="mt-px block truncate font-mono text-[0.65rem] text-ink3">
+        <span className="mt-px block truncate text-[0.6875rem] text-ink3">
           {failed
-            ? (take.error ?? "failed")
+            ? (take.error ?? "This one did not come back.")
             : stopped
-              ? "stopped before it ran"
+              ? "Stopped before it ran"
               : !ready
                 ? `${take.message || take.status} · ${Math.round(take.progress * 100)}%`
-                : imported
-                  ? // Never "seed — · upload": that reads as a generated take
-                    // with a missing seed, which is the opposite of the truth.
-                    "you brought this"
-                  : inRun
-                    ? take.name
-                      ? `take ${(index ?? 0) + 1} · seed ${take.seed ?? "—"}`
-                      : take.model
-                    : `seed ${take.seed ?? "—"} · ${take.model}`}
+                : subtitleOf(take)}
         </span>
       </span>
 
-      <span className="z-10 flex items-center gap-2.5 font-mono text-[0.65rem] text-ink3">
-        {take.task !== "generate" && <span className="text-src">{take.task}</span>}
-        {take.durationSec ? <span className="tnum">{Math.round(take.durationSec)}s</span> : null}
+      <span className="z-10 flex items-center gap-2.5 text-[0.6875rem] text-ink3">
         <span className="hidden sm:inline">{ago(take.createdAt)}</span>
         <button
           type="button"
@@ -120,7 +108,7 @@ export function TakeRow({
           }
           aria-pressed={take.favourite}
           aria-label={take.favourite ? "Unkeep" : "Keep"}
-          title={take.favourite ? "Kept — survives a prune" : "Keep"}
+          title={take.favourite ? "Kept — stays when you clean up" : "Keep"}
           className="icon-btn size-[26px]"
         >
           <Star size={13} className={take.favourite ? "fill-warn text-warn" : ""} />
@@ -151,7 +139,7 @@ export function TakeTile({ take }: { take: Generation }) {
             <Sig seed={take.seed} from={take.id} size={148} fill />
             <span
               data-on={active}
-              className="absolute inset-0 grid place-items-center rounded-3 bg-[rgba(6,6,8,0.45)] text-[0.6875rem] font-mono text-white opacity-0 transition-opacity duration-[var(--m-1)] ease-[var(--ease-out)] group-hover:opacity-100 group-hover:duration-[var(--m-0)] data-[on=true]:opacity-100"
+              className="absolute inset-0 grid place-items-center rounded-3 bg-[rgba(6,6,8,0.45)] text-[0.6875rem] text-white opacity-0 transition-opacity duration-[var(--m-1)] ease-[var(--ease-out)] group-hover:opacity-100 group-hover:duration-[var(--m-0)] data-[on=true]:opacity-100"
             >
               {active && playing ? "playing" : "play"}
             </span>
@@ -169,11 +157,8 @@ export function TakeTile({ take }: { take: Generation }) {
       {/* Keeping a take belongs in the view you browse in. It was only on the
           list and the take page, so the one screen built for scanning was the
           one where you could not act on what you found. */}
-      <span className="z-10 flex items-center justify-between font-mono text-[0.625rem] text-ink3">
-        <span className="truncate">
-          {take.provider === "import" ? "imported" : `seed ${take.seed ?? "—"}`}
-          {take.durationSec ? ` · ${Math.round(take.durationSec)}s` : ""}
-        </span>
+      <span className="z-10 flex items-center justify-between text-[0.65rem] text-ink3">
+        <span className="truncate">{subtitleOf(take)}</span>
         <button
           type="button"
           onClick={(e) => {
@@ -184,7 +169,7 @@ export function TakeTile({ take }: { take: Generation }) {
           }}
           aria-pressed={take.favourite}
           aria-label={take.favourite ? "Unkeep" : "Keep"}
-          title={take.favourite ? "Kept — survives a prune" : "Keep"}
+          title={take.favourite ? "Kept — stays when you clean up" : "Keep"}
           className="icon-btn size-[22px] shrink-0"
         >
           <Star size={12} className={take.favourite ? "fill-warn text-warn" : ""} />

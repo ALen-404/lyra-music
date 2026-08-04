@@ -48,7 +48,7 @@ export function Compare({ takes }: { takes: Generation[] }) {
 
   return (
     <div className="mt-4 flex flex-wrap items-center gap-2">
-      <span className="label mr-1">compare</span>
+      <span className="mr-1 text-[0.6875rem] text-ink3">Compare</span>
       {playable.map((t, i) => {
         const on = t.id === current?.id;
         return (
@@ -65,14 +65,15 @@ export function Compare({ takes }: { takes: Generation[] }) {
             }`}
           >
             <Sig seed={t.seed} from={t.id} size={22} />
-            <span className="font-mono text-[0.71875rem]">{i + 1}</span>
+            <span className="tnum text-[0.75rem]">{i + 1}</span>
             {on && playing && <span className="eq" aria-hidden><i /><i /><i /></span>}
           </button>
         );
       })}
       {active && (
-        <span className="tnum ml-1 font-mono text-[0.65rem] text-ink3">
-          holding {Math.floor(time / 60)}:{Math.floor(time % 60).toString().padStart(2, "0")}
+        <span className="tnum ml-1 text-[0.6875rem] text-ink3">
+          keeping your place at {Math.floor(time / 60)}:
+          {Math.floor(time % 60).toString().padStart(2, "0")}
         </span>
       )}
     </div>

@@ -25,7 +25,7 @@ export function RunGroup({ run, matched }: { run: Run; matched?: number }) {
     <div className="mt-1 first:mt-0">
       <div className="flex items-baseline gap-3 px-2.5 pt-2 pb-1">
         <Link
-          href={`/runs/${run.id}`}
+          href={`/sessions/${run.id}`}
           className="min-w-0 flex-1 truncate text-[0.8125rem] text-ink2 hover:text-ink"
         >
           {/* The prompt, always. A name belongs to a take, so titling the group
@@ -33,7 +33,7 @@ export function RunGroup({ run, matched }: { run: Run; matched?: number }) {
               whole run while naming take 2 did nothing. */}
           {run.prompt || "untitled"}
         </Link>
-        <span className="shrink-0 font-mono text-[0.65rem] text-ink3">
+        <span className="shrink-0 text-[0.6875rem] text-ink3">
           {/* When a filter is on, say how many of the run survived it, so a
               partial run does not look like the whole run. */}
           {matched !== undefined && matched < run.takes.length
@@ -43,8 +43,8 @@ export function RunGroup({ run, matched }: { run: Run; matched?: number }) {
           {ago(run.createdAt)}
         </span>
         <Link
-          href={`/runs/${run.id}`}
-          aria-label="Open this run"
+          href={`/sessions/${run.id}`}
+          aria-label="Open this session"
           className="icon-btn size-[22px] shrink-0"
         >
           <ArrowRight size={13} />

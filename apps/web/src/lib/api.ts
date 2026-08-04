@@ -134,9 +134,21 @@ export const TASK_LABELS: Record<Exclude<Task, "generate">, string> = {
 };
 
 export const TASK_HINTS: Record<Exclude<Task, "generate">, string> = {
-  extend: "Continues past the end of this take.",
-  repaint: "Replaces a stretch of this take, keeping the rest.",
-  cover: "Performs this take again from a new description.",
+  extend: "Continues past the end of this track.",
+  repaint: "Replaces a stretch of this track, keeping the rest.",
+  cover: "Performs this track again from a new description.",
+};
+
+/**
+ * How a derived track describes where it came from, in the past tense.
+ *
+ * The stored value is `repaint`, which is a word about diffusion rather than a
+ * word about music. Nobody has ever said "I repainted the second verse".
+ */
+export const VERB_PAST: Record<Exclude<Task, "generate">, string> = {
+  extend: "made longer",
+  repaint: "part redone",
+  cover: "new style",
 };
 
 export function modelSupports(model: Model | null | undefined, task: Task): boolean {
@@ -265,6 +277,36 @@ export const setName = (id: string, name: string) =>
 
 /** What to call a take on screen: its name if it has one, else its prompt. */
 export const titleOf = (g: Generation) => g.name?.trim() || g.prompt || "untitled";
+
+/**
+ * The one line under a track's title, in what a listener can actually hear.
+ *
+ * This used to be `seed 481203 · acestep`, on every row of every screen. Both
+ * of those are facts about the machine. They are still exact, still one click
+ * away in the recipe — but a library reads as a library only when its rows say
+ * what the music is.
+ *
+ * Order is deliberate: what it sounds like, then how long, then where it came
+ * from. Whatever is known goes in; a track the model said nothing about still
+ * gets its length, which is never nothing.
+ */
+export function subtitleOf(g: Generation, sourceName?: string): string {
+  if (g.provider === "import") {
+    return g.durationSec ? `You brought this · ${Math.round(g.durationSec)}s` : "You brought this";
+  }
+
+  const parts: string[] = [];
+  const d = detectedOf(g);
+  if (d?.genres) parts.push(String(d.genres).split(",")[0].trim());
+  if (d?.bpm !== undefined) parts.push(`${d.bpm} BPM`);
+  if (d?.keyScale) parts.push(String(d.keyScale));
+  if (g.durationSec) parts.push(`${Math.round(g.durationSec)}s`);
+
+  if (g.task !== "generate") {
+    parts.push(sourceName ? `${VERB_PAST[g.task]} from “${sourceName}”` : VERB_PAST[g.task]);
+  }
+  return parts.join(" · ");
+}
 
 export const setFavourite = (id: string, favourite: boolean) =>
   request<Generation>(`/api/generations/${id}/favourite`, {
@@ -417,7 +459,7 @@ export const listGenerations = (limit = PAGE_SIZE, before?: Generation) =>
  * One take by id, for a link to something outside the loaded window.
  *
  * Every take and every run has a URL and the app hands them out — pressing
- * Generate routes to /runs/<id> specifically because "it has a URL you can send
+ * Generate routes to /sessions/<id> specifically because "it has a URL you can send
  * someone". Without this, every one of those links rotted as soon as 200 newer
  * takes existed, and rendered the same "not in this library" as a deleted one.
  */

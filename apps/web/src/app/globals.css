@@ -169,14 +169,21 @@ body {
   letter-spacing: -0.01em;
 }
 
-/* A silkscreen label. Small and spaced, so field names never compete with
-   their contents. */
+/*
+ * A section label.
+ *
+ * It was a silkscreen stencil: monospace, 10px, uppercase, letterspaced. Set
+ * beside twenty-three of its siblings on one screen, that is the typography of
+ * a rack unit — and the thing being labelled here is a piece of music. Now it
+ * is simply small quiet text in the same voice as everything else a person
+ * reads, which is what lets the content be the loudest thing on the row.
+ *
+ * Monospace survives exactly where it earns its keep: a seed, a hash, a
+ * timecode, a measured value — figures read by comparison, in .kv and .tnum.
+ */
 .label {
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
-  line-height: 1;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 0.6875rem;
+  line-height: 1.2;
   color: var(--color-ink3);
 }
 

@@ -109,11 +109,17 @@ Seven routes, all of them real URLs rather than tabs in one page:
 | --- | --- |
 | `/connect` | First run only: where the music comes from. Shown once, to a browser that has never chosen and an instance with nothing but the mock configured. |
 | `/` | Create. One prompt, one press. |
-| `/runs/[id]` | One press of Generate: the takes, beside the recipe that produced them and whatever the provider reported. |
+| `/sessions/[id]` | One press of Generate: the takes, beside the recipe that produced them and whatever the provider reported. |
 | `/takes/[id]` | One take: what it sounds like, what was asked, what the model said it did, and what has been rolled from it. |
 | `/library` | Everything, searchable by prompt **or seed**, filterable down to roots and leaves. |
-| `/lineage` | The archive as the forest it already is. |
+| `/history` | The archive as the forest it already is. |
 | `/settings` | What is configured, and whether the credentials actually work. |
+
+`/runs/[id]` and `/lineage` were the addresses of the last two for the product's
+whole life, so both still resolve and redirect. The words on the screen are the
+listener's — session, history — while the API keeps every field name it has
+published; a client that renames `provider` to `engine` on the wire breaks every
+script anyone wrote, and a client that renames it on screen breaks nothing.
 
 They are routes and not view state for one reason that matters: the root layout
 persists across client-side navigation, so the audio element is never

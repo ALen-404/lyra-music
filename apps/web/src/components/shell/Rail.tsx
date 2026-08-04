@@ -9,13 +9,13 @@ import { useStore } from "@/lib/store";
 const ITEMS = [
   { href: "/", label: "Create", icon: Sparkles, key: "C" },
   { href: "/library", label: "Library", icon: Library, key: "L" },
-  { href: "/lineage", label: "Lineage", icon: GitBranch, key: "N" },
+  { href: "/history", label: "History", icon: GitBranch, key: "N" },
   { href: "/settings", label: "Settings", icon: Settings, key: "," },
 ];
 
 /**
- * Primary navigation, and the three numbers an operator of their own instance
- * wants permanently in view: which model is answering, what the month has
+ * Primary navigation, and the three facts an operator of their own instance
+ * wants permanently in view: which engine is answering, what the month has
  * cost, how much disk it is using.
  *
  * A <nav> with aria-current, not ARIA tabs — these are destinations with their
@@ -67,29 +67,35 @@ export function Rail() {
         })}
       </ul>
 
-      <dl className="mt-auto flex flex-col gap-3 border-t border-[var(--hairline)] px-2 pt-3.5">
-        <Stat label="answering" value={answering} />
+      {/*
+        * Three facts an operator of their own instance wants permanently in
+        * view — but said the way a person would say them. This was a stack of
+        * uppercase monospace stencils reading ANSWERING / THIS MONTH / STORED,
+        * which is the corner of a monitoring dashboard, not the corner of a
+        * music app.
+        */}
+      <div className="mt-auto flex flex-col gap-2 border-t border-[var(--hairline)] px-2 pt-3.5 text-[0.6875rem] leading-snug text-ink3">
+        <p className="flex items-center gap-2">
+          <span className="dot" data-tone={onlyMock ? "idle" : "ok"} />
+          <span className="text-ink2">{answering === "offline" ? "Offline engine" : answering}</span>
+        </p>
         {usage && (
-          <Stat
-            label="this month"
-            value={usage.estimatedUsd > 0 ? `$${usage.estimatedUsd.toFixed(2)}` : `${usage.takes} takes`}
-            note={usage.failedTakes > 0 ? `${usage.failedTakes} failed` : undefined}
-          />
+          <p>
+            <span className="text-ink2">
+              {usage.estimatedUsd > 0
+                ? `$${usage.estimatedUsd.toFixed(2)}`
+                : `${usage.takes} track${usage.takes === 1 ? "" : "s"}`}
+            </span>{" "}
+            this month
+            {usage.failedTakes > 0 && `, ${usage.failedTakes} didn’t land`}
+          </p>
         )}
-        {library && <Stat label="stored" value={formatBytes(library.storageBytes)} />}
-      </dl>
+        {library && (
+          <p>
+            <span className="text-ink2">{formatBytes(library.storageBytes)}</span> on your disk
+          </p>
+        )}
+      </div>
     </nav>
-  );
-}
-
-function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
-  return (
-    <div>
-      <dt className="label">{label}</dt>
-      <dd className="mt-0.5 font-mono text-[0.6875rem] text-ink2">
-        {value}
-        {note && <span className="ml-1.5 text-ink3">{note}</span>}
-      </dd>
-    </div>
   );
 }

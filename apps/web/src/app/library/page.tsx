@@ -22,10 +22,10 @@ type FilterKey = "kept" | "roots" | "latest" | "failed";
  * as a tag.
  */
 const FILTERS: { key: FilterKey; label: string; hint: string }[] = [
-  { key: "kept", label: "Kept", hint: "Starred, and therefore safe from a prune" },
+  { key: "kept", label: "Kept", hint: "Starred, and therefore safe when you clean up" },
   { key: "roots", label: "Roots", hint: "Takes that were not rolled from anything" },
   { key: "latest", label: "Latest", hint: "Takes nothing has been rolled from yet" },
-  { key: "failed", label: "Failed", hint: "Only the runs that produced no usable audio" },
+  { key: "failed", label: "Failed", hint: "Only the ones that produced no usable audio" },
 ];
 
 export default function LibraryPage() {
@@ -98,7 +98,7 @@ export default function LibraryPage() {
   async function pruneAll() {
     if (!library) return;
     const ok = window.confirm(
-      `Delete ${library.prunable} unkept take${library.prunable === 1 ? "" : "s"} and their audio? ` +
+      `Delete ${library.prunable} track${library.prunable === 1 ? "" : "s"} you have not kept, and their audio? ` +
         `The ${library.favourites} you kept stay. This cannot be undone.`,
     );
     if (!ok) return;
@@ -119,9 +119,9 @@ export default function LibraryPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="title" tabIndex={-1}>Library</h1>
-          <p className="sub tnum font-mono">
+          <p className="sub tnum">
             {library
-              ? `${library.takes} takes · ${library.favourites} kept · ${formatBytes(library.storageBytes)}`
+              ? `${library.takes} track${library.takes === 1 ? "" : "s"} · ${library.favourites} kept · ${formatBytes(library.storageBytes)}`
               : "…"}
           </p>
         </div>
@@ -131,10 +131,10 @@ export default function LibraryPage() {
             type="button" className="btn btn-sm" disabled={shown.length === 0}
             onClick={() =>
               void exportTakes(shown.map((t) => t.id))
-                .then(() => toast.ok(`Exported ${shown.length} takes, each with its recipe.`))
+                .then(() => toast.ok(`Exported ${shown.length} tracks, each with its recipe.`))
                 .catch((err) => toast.bad(err instanceof Error ? err.message : "export failed"))
             }
-            title="Audio plus a sidecar carrying the full recipe. No tier, no cap."
+            title="The audio, plus a file carrying its full recipe. No tier, no cap."
           >
             {/* Never "all" unless it is all. The header two lines up prints the
                 true total from the server, and this button used to say "Export
@@ -146,7 +146,7 @@ export default function LibraryPage() {
             type="button" className="btn btn-sm" disabled={busy || !library?.prunable}
             onClick={() => void pruneAll()}
           >
-            <Trash2 size={13} /> Prune {library?.prunable ?? 0}
+            <Trash2 size={13} /> Clean up {library?.prunable ?? 0}
           </button>
         </div>
       </div>
@@ -156,8 +156,8 @@ export default function LibraryPage() {
           <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink3" />
           <input
             value={query} onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search prompts, seeds, models…" aria-label="Search takes"
-            className="field pl-8 font-mono text-[0.78125rem]"
+            placeholder="Search your tracks…" aria-label="Search tracks"
+            className="field pl-8 text-[0.8125rem]"
           />
         </label>
 
@@ -190,7 +190,9 @@ export default function LibraryPage() {
 
       <div className="sec">
         <span className="label">
-          {shown.length === takes.length ? `${takes.length} takes` : `${shown.length} of ${takes.length}`}
+          {shown.length === takes.length
+            ? `${takes.length} track${takes.length === 1 ? "" : "s"}`
+            : `${shown.length} of ${takes.length}`}
           {library && takes.length < library.takes && ` · ${library.takes - takes.length} older not loaded`}
         </span>
       </div>

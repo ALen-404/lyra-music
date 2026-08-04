@@ -11,6 +11,8 @@ import {
   exportTakes,
   META_LABELS,
   reportedOf,
+  subtitleOf,
+  titleOf,
   modelSupports,
   TASK_HINTS,
   TASK_LABELS,
@@ -45,8 +47,19 @@ function clock(seconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-const TABS = ["reported", "recipe", "lineage"] as const;
+const TABS = ["about", "recipe", "versions"] as const;
 type Tab = (typeof TABS)[number];
+
+/**
+ * The tab strip's own words. "reported" was the provider's vocabulary for
+ * "what the model said it did", and "lineage" is a data-catalogue word for
+ * "what came out of this".
+ */
+const TAB_LABELS: Record<Tab, string> = {
+  about: "About",
+  recipe: "Recipe",
+  versions: "Versions",
+};
 
 /**
  * One take: what it sounds like, what produced it, and what it produced.
@@ -63,7 +76,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
   const { play, current, playing, time, seek, toggle } = usePlayer();
   const toast = useToast();
   const router = useRouter();
-  const [tab, setTab] = useState<Tab>("reported");
+  const [tab, setTab] = useState<Tab>("about");
   const [copied, setCopied] = useState(false);
   // The stretch a repaint will replace. Null means the verb is armed but the
   // user has not picked yet — the API refuses a repaint without a range, so
@@ -252,19 +265,19 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
 
   return (
     <div className="pane">
-      <Link href={run ? `/runs/${run.id}` : "/library"} className="btn btn-ghost">
-        <ArrowLeft size={14} /> {run ? "Run" : "Library"}
+      <Link href={run ? `/sessions/${run.id}` : "/library"} className="btn btn-ghost">
+        <ArrowLeft size={14} /> {run ? "Session" : "Library"}
       </Link>
 
       {line.length > 1 && (
-        <div className="mt-3 mb-4 flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] text-ink3">
+        <div className="mt-3 mb-4 flex flex-wrap items-center gap-1.5 text-[0.6875rem] text-ink3">
           {line.map((n, i) =>
             i === line.length - 1 ? (
               <span key={n.id} className="text-ink2">this take</span>
             ) : (
-              <span key={n.id} className="flex items-center gap-1.5">
-                <Link href={`/takes/${n.id}`} className="text-ink2 hover:text-ink">
-                  seed {n.seed ?? n.id.slice(0, 6)}
+              <span key={n.id} className="flex min-w-0 items-center gap-1.5">
+                <Link href={`/takes/${n.id}`} className="max-w-[18ch] truncate text-ink2 hover:text-ink">
+                  {titleOf(n)}
                 </Link>
                 →
               </span>
@@ -299,21 +312,15 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
               {take.prompt}
             </p>
           )}
-          {/* An import says what it is. No seed, no model, no recipe — because
-              nothing was rolled, and printing "seed —" beside a model name it
-              never had would read as a generated take with missing data. */}
-          <p className="sub tnum font-mono">
-            {imported
-              ? `you brought this${take.durationSec ? ` · ${Math.round(take.durationSec)}s` : ""}`
-              : `seed ${take.seed ?? "—"} · ${take.model} · ${take.provider}` +
-                (take.durationSec ? ` · ${Math.round(take.durationSec)}s` : "") +
-                (take.qualityRetries > 0
-                  ? ` · ${take.qualityRetries} reroll${take.qualityRetries > 1 ? "s" : ""}`
-                  : "")}
+          {/* What it sounds like and where it came from. The seed, the engine
+              and every exact number live one tab down under Recipe — still
+              precise, no longer the first thing anyone reads. */}
+          <p className="sub">
+            {subtitleOf(take, take.sourceId ? takeById(take.sourceId)?.name ?? undefined : undefined)}
           </p>
           {imported && actingModel && (
-            <p className="mt-1 font-mono text-[0.65rem] text-ink3">
-              the verbs below will run on {actingModel.model} · {actingModel.provider}
+            <p className="mt-1 text-[0.6875rem] text-ink3">
+              What you do below will be performed by {actingModel.model}.
             </p>
           )}
 
@@ -389,7 +396,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
                   toast.bad("Could not change whether this take is kept."),
                 )
               }
-              title="Kept takes survive a prune"
+              title="Kept tracks stay when you clean up"
             >
               <Star size={13} className={take.favourite ? "fill-warn text-warn" : ""} />
               {take.favourite ? "Kept" : "Keep"}
@@ -416,7 +423,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
                 removing one thing. Kept at the far end and quiet, because it is
                 the one action here that cannot be undone. */}
             <button
-              type="button" title="Delete this take and its audio"
+              type="button" title="Delete this track and its audio"
               className="icon-btn ml-auto text-ink3 hover:bg-transparent hover:text-bad"
               onClick={() => {
                 const kids = childrenOf(take.id).length;
@@ -432,7 +439,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
                 void remove(take.id)
                   .then(() => {
                     toast.ok("Deleted.");
-                    router.push(run ? `/runs/${run.id}` : "/library");
+                    router.push(run ? `/sessions/${run.id}` : "/library");
                   })
                   .catch((err) => toast.bad(err instanceof Error ? err.message : "delete failed"));
               }}
@@ -518,13 +525,13 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             tabIndex={tab === t ? 0 : -1}
             onClick={() => setTab(t)}
           >
-            {t}
+            {TAB_LABELS[t]}
           </button>
         ))}
       </div>
 
       <div className="mt-4" id="take-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} tabIndex={-1}>
-        {tab === "reported" && (
+        {tab === "about" && (
           detected || reported.length > 0 ? (
             <>
               {detected && (
@@ -620,7 +627,7 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
           </>
         )}
 
-        {tab === "lineage" && (
+        {tab === "versions" && (
           <div className="flex flex-col gap-0.5">
             {kids.length === 0 && siblings.length === 0 && (
               <p className="text-[0.8125rem] text-ink3">
@@ -629,13 +636,13 @@ export default function TakePage({ params }: { params: Promise<{ id: string }> }
             )}
             {siblings.length > 0 && (
               <>
-                <p className="label mb-1.5">from the same run</p>
+                <p className="label mb-1.5">From the same session</p>
                 {siblings.map((t, i) => <TakeRow key={t.id} take={t} index={i} />)}
               </>
             )}
             {kids.length > 0 && (
               <>
-                <p className="label mt-4 mb-1.5">rolled from this</p>
+                <p className="label mt-4 mb-1.5">Made from this</p>
                 {kids.map((t, i) => <TakeRow key={t.id} take={t} index={i} />)}
               </>
             )}
